@@ -33,7 +33,7 @@ function render(statusValue, planValue) {
       navigator: { language: 'zh-CN' },
       console,
       fetch: (url) => {
-        const j = url.includes('/plan')
+        const j = url.includes('/plan') || url.includes('/purge')
           ? { ok: true, value: planValue || { targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } } }
           : { ok: true, value: statusValue };
         return Promise.resolve({ status: 200, json: () => Promise.resolve(j), text: () => Promise.resolve(JSON.stringify(j)) });

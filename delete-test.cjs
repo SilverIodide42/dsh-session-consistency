@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { createMockHost } = require('./test-host.cjs');
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-del-'));
 const dsh = path.join(root, 'fake-dsh');
@@ -28,7 +29,8 @@ process.env.DSH_HOME = dsh;
 import('./index.js').then(async (m) => {
   const http = await import('node:http');
   const routes = [];
-  const ctx = { webServer: { register: (r) => { routes.push(r); return () => {}; } }, logger: { warn: () => {} }, effect: (fn) => { fn(); return () => {}; } };
+  const host = createMockHost(dsh); // authoritative host memory, like dsh-workspace / projection-cache
+  const ctx = host.attach({ webServer: { register: (r) => { routes.push(r); return () => {}; } }, logger: { warn: () => {} }, effect: (fn) => { fn(); return () => {}; } });
   m.apply(ctx);
   const server = http.createServer((req, res) => { const r = routes.find((x) => req.url.startsWith(x.path)); if (r) r.handler(req, res); else { res.statusCode = 404; res.end(); } });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
@@ -48,6 +50,7 @@ import('./index.js').then(async (m) => {
   // 2) apply 真删
   const app = await post('/session-consistency/api/delete', { ids: [ID_OK, ID_LIVE], apply: true });
   check('apply 删除 1 个', app.ok && app.value.deleted === 1);
+  check('在线删除经宿主服务同步内存态', app.value.syncedWithHost === true);
   check('返回释放字节数（前端提示用）', app.value.diskBytes === 500);
   check('会话目录已删', !fs.existsSync(path.join(dsh, 'sessions', 'ws-k', ID_OK)));
   check('projcache 已删', !fs.existsSync(path.join(dsh, 'storages', 'session_projcache', 'sessions', ID_OK + '.json')));
@@ -63,6 +66,16 @@ import('./index.js').then(async (m) => {
   check('备份清单已生成', app.value.backupManifest === manPath && fs.existsSync(manPath));
   const man = fs.existsSync(manPath) ? JSON.parse(fs.readFileSync(manPath, 'utf8')) : null;
   check('清单记录删除目标与日志标记', !!man && man.kind === 'delete' && man.targets.some((t) => t.id === ID_OK && t.hasLog === true));
+
+  // Regression: a later host write (pin/unpin another session) serializes memory; deleted id must stay gone.
+  await host.registry.pinSession(ID_LIVE);
+  await host.registry.unpinSession(ID_LIVE);
+  host.projectionCache.flushMemory();
+  const afterHostWrite = JSON.parse(fs.readFileSync(path.join(dsh, 'storages', 'workspace.json'), 'utf8'));
+  check('宿主后续写入不复活已删会话', !afterHostWrite.global.archivedSessionIds.includes(ID_OK)
+    && !afterHostWrite.global.pinnedSessionIds.includes(ID_OK)
+    && !afterHostWrite.tables.workspaces['ws-1'].sessionIds.includes(ID_OK));
+  check('宿主回写不重建已删投影缓存', !fs.existsSync(path.join(dsh, 'storages', 'session_projcache', 'sessions', ID_OK + '.json')));
 
   // 3) includeUnhidden 可强制删未归档
   const force = await post('/session-consistency/api/delete', { ids: [ID_LIVE], apply: true, includeUnhidden: true });

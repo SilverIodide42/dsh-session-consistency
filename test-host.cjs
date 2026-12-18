@@ -1,0 +1,101 @@
+// test-host.cjs — tiny in-process mock of the DSH services the plugin must use
+// for ONLINE mutations. It deliberately keeps authoritative state in memory and
+// writes the whole workspace.json back from memory, like the real
+// WorkspaceRegistry (dsh-workspace/src/index.ts) and SessionProjectionCache.
+// This lets tests prove a plugin mutation is not resurrected by a later host write.
+const fs = require('fs');
+const path = require('path');
+
+function createMockHost(dshDir) {
+  const indexFile = path.join(dshDir, 'storages', 'workspace.json');
+  const raw = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
+  const registry = {
+    raw,
+    writes: 0,
+    persist() {
+      this.writes += 1;
+      const tmp = indexFile + '.mockhost-' + process.pid;
+      fs.writeFileSync(tmp, JSON.stringify(this.raw, null, 2) + '\n', 'utf8');
+      fs.renameSync(tmp, indexFile);
+    },
+    get archivedSessionIds() { return [...(this.raw.global.archivedSessionIds || [])]; },
+    get pinnedSessionIds() { return [...(this.raw.global.pinnedSessionIds || [])]; },
+    list() {
+      return Object.keys(this.raw.tables.workspaces || {}).map((id) => ({
+        id,
+        get path() { return registry.raw.tables.workspaces[id].path; },
+        get title() { return registry.raw.tables.workspaces[id].title; },
+        get sessionIds() { return [...(registry.raw.tables.workspaces[id].sessionIds || [])]; },
+        async detachSession(sid) {
+          const rec = registry.raw.tables.workspaces[id];
+          if (!rec.sessionIds.includes(sid)) return;
+          rec.sessionIds = rec.sessionIds.filter((x) => x !== sid);
+          rec.updatedAt = new Date().toISOString();
+          registry.persist();
+        },
+      }));
+    },
+    async unarchiveSession(id) {
+      const list = this.raw.global.archivedSessionIds || [];
+      if (!list.includes(id)) return;
+      this.raw.global.archivedSessionIds = list.filter((x) => x !== id);
+      this.persist();
+    },
+    async unpinSession(id) {
+      const list = this.raw.global.pinnedSessionIds || [];
+      if (!list.includes(id)) return;
+      this.raw.global.pinnedSessionIds = list.filter((x) => x !== id);
+      this.persist();
+    },
+    // Host-initiated writes used by resurrection tests (not called by the plugin).
+    async archiveSession(id) {
+      const list = this.raw.global.archivedSessionIds || [];
+      if (!list.includes(id)) { this.raw.global.archivedSessionIds = [...list, id]; this.persist(); }
+    },
+    async pinSession(id) {
+      const list = this.raw.global.pinnedSessionIds || [];
+      if (!list.includes(id)) { this.raw.global.pinnedSessionIds = [id, ...list]; this.persist(); }
+    },
+  };
+
+  const cacheDir = path.join(dshDir, 'storages', 'session_projcache', 'sessions');
+  const cacheMemory = new Map();
+  if (fs.existsSync(cacheDir)) {
+    for (const name of fs.readdirSync(cacheDir)) {
+      if (name.endsWith('.json')) cacheMemory.set(name.slice(0, -5), JSON.parse(fs.readFileSync(path.join(cacheDir, name), 'utf8')));
+    }
+  }
+  const projectionCache = {
+    memory: cacheMemory,
+    table: {
+      get(id) { return cacheMemory.get(id); },
+      async delete(id) {
+        const existed = cacheMemory.delete(id);
+        const file = path.join(cacheDir, id + '.json');
+        // Like the real KvTable: unknown keys are a no-op and never touch the medium.
+        if (existed && fs.existsSync(file)) fs.rmSync(file, { force: true });
+        return existed;
+      },
+    },
+    /** Simulate a later host write of everything still known in memory. */
+    flushMemory() {
+      fs.mkdirSync(cacheDir, { recursive: true });
+      for (const [id, value] of cacheMemory) fs.writeFileSync(path.join(cacheDir, id + '.json'), JSON.stringify(value));
+    },
+  };
+
+  const services = {
+    workspaceRegistry: registry,
+    sessionProjectionCache: projectionCache,
+    sessions: { get() { return undefined; } },
+  };
+  return {
+    registry,
+    projectionCache,
+    services,
+    /** Wire ctx.get(name) like Cordis does for live services. */
+    attach(ctx) { ctx.get = (name) => services[name]; return ctx; },
+  };
+}
+
+module.exports = { createMockHost };

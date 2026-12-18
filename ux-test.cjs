@@ -26,7 +26,7 @@ const sb = {
   navigator: { language: 'zh-CN' },
   console,
   fetch: (u) => {
-    const j = u.includes('/plan')
+    const j = u.includes('/plan') || u.includes('/purge')
       ? { ok: true, value: { targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } } }
       : { ok: true, value: { dshDir: 'X', sessions: SESSIONS, summary: { total: 3, active: 3, archived: 0, tombstone: 0, orphan: 0, missing: 0 } } };
     return Promise.resolve({ status: 200, json: () => Promise.resolve(j), text: () => Promise.resolve(JSON.stringify(j)) });
@@ -103,10 +103,10 @@ const check = (n, c) => { console.log((c ? '✔' : '✖') + ' ' + n); c ? pass++
   check('静默刷新保留成功提示', /if \(isSilent\) setRefreshing\(true\);\s*else \{ setLoading\(true\); setMessage\(null\); setError\(null\); \}/.test(code));
 
   // 10. 永久删除先 dry-run 预览再确认（避免确认框数字与实际不符）
-  check('删除先 dry-run 预览', code.includes('api("delete", { ids: selIds })') && code.includes('preview.skipped'));
+  check('删除先 dry-run 预览，apply 只发送预览目标', code.includes('api("delete", { ids: requested })') && code.includes('preview.skipped') && code.includes('api("delete", { ids: targetIds, apply: true })'));
 
   // 11. 无数据会话禁用归档/恢复
-  check('无数据会话禁用归档', code.includes('disabled: isBusy || noData') && code.includes('noArchiveData'));
+  check('无数据会话禁用归档', code.includes('disabled: noData || unindexed || anyMutationBusy') && code.includes('noArchiveData'));
 
   // 12. 清理卡显示残留分类与孤儿提示
   check('清理卡显示残留分类', code.includes('purgeBreakArchived') && code.includes('purgeBdText'));

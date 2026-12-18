@@ -58,6 +58,8 @@ window.__ModuleLoader__.load({
 			status_tombstone: "纯墓碑",
 			status_orphan: "孤儿",
 			status_missing: "陈旧索引",
+			status_subagent: "子代理",
+			unindexedNotArchivable: "未入索引的子代理/孤儿会话不参与归档、恢复或永久删除",
 			residualArchived: "缺目录",
 			purgeTargets: "待清理对象",
 			purgeEmpty: "没有需要清理的残留，三处数据一致。",
@@ -142,6 +144,7 @@ window.__ModuleLoader__.load({
 			purgeBreakTombstone: "墓碑",
 			purgeBreakMissing: "陈旧索引",
 			purgeOrphanHint: "另有 {n} 个孤儿会话（有磁盘/缓存数据但不在索引中），打开上方开关可一并清理",
+			subagentHint: "另有 {n} 个子代理会话（父会话派生的 continuable 记录，本就不在侧栏索引中）；它们不是残留，任何清理都不会触碰。",
 			aiPromptTitle: "AI 修复提示词",
 			aiPromptHint: "把体检发现整理成一段可直接粘贴给 AI（如本助手）的修复提示词，含路径/约定/优先级，确保 AI 能正确解读并按约定清理。",
 			aiPromptGen: "生成提示词",
@@ -163,6 +166,8 @@ window.__ModuleLoader__.load({
 			status_tombstone: "tombstone",
 			status_orphan: "orphan",
 			status_missing: "stale index",
+			status_subagent: "subagent",
+			unindexedNotArchivable: "Unindexed subagent/orphan sessions cannot be archived, restored or permanently deleted here",
 			residualArchived: "no dir",
 			purgeTargets: "purge targets",
 			purgeEmpty: "No residue to purge — all three stores agree.",
@@ -247,6 +252,7 @@ window.__ModuleLoader__.load({
 			purgeBreakTombstone: "tombstones",
 			purgeBreakMissing: "stale index",
 			purgeOrphanHint: "{n} orphan session(s) have data but no index entry — enable the switch above to include them",
+			subagentHint: "{n} subagent session(s) are continuable child transcripts intentionally outside the sidebar index — not residue, and never touched by cleanup.",
 			aiPromptTitle: "AI repair prompt",
 			aiPromptHint: "Package findings into a paste-ready repair prompt for an AI (like this assistant), with paths/conventions/priorities.",
 			aiPromptGen: "Generate prompt",
@@ -426,20 +432,29 @@ window.__ModuleLoader__.load({
 					return j.value;
 				});
 			}).catch(function (e) {
-				if (e && e.name === "AbortError") throw new Error("request timed out after " + Math.round(ms / 1000) + "s");
+				if (e && e.name === "AbortError") {
+					var secs = Math.round(ms / 1000);
+					// Aborting fetch only drops this browser connection: a synchronous
+					// backup+delete or a multi-item archive on the host keeps running.
+					throw new Error(body !== undefined
+						? "request timed out after " + secs + "s — a write request may still complete on the host; refresh and check the result before retrying"
+						: "request timed out after " + secs + "s");
+				}
 				throw e;
 			}).finally(clear);
 		}
 
-		var STATUS_ORDER = ["active", "archived", "tombstone", "missing", "orphan"];
+		var STATUS_ORDER = ["active", "archived", "tombstone", "missing", "orphan", "subagent"];
 		var STATUS_BADGE = {
 			active: "dsm-sm_bActive",
 			archived: "dsm-sm_bWarn",
 			tombstone: "dsm-sm_bMuted",
 			missing: "dsm-sm_bWarn",
 			orphan: "dsm-sm_bMuted",
+			subagent: "dsm-sm_bMuted",
 		};
 		var STATUS_TONE = { ok: "dsm-sm_bActive", info: "dsm-sm_bMuted", warn: "dsm-sm_bWarn", error: "dsm-sm_bError" };
+		function isUnindexedStatus(status) { return status === "subagent" || status === "orphan"; }
 
 		/** 把体检报告整理成可直接粘贴给 AI 的修复提示词（零依赖、纯文本） */
 		function buildDoctorPrompt(r, L) {
@@ -479,9 +494,9 @@ window.__ModuleLoader__.load({
 
 		function Switch(props) {
 			return React.createElement("button", {
-				type: "button", role: "switch", "aria-checked": props.checked,
+				type: "button", role: "switch", "aria-checked": props.checked, disabled: props.disabled === true,
 				className: clsx("dsm-sm_switch", props.checked && "dsm-sm_switchOn"),
-				onClick: function () { props.onChange(!props.checked); },
+				onClick: function () { if (props.disabled !== true) props.onChange(!props.checked); },
 			},
 				React.createElement("span", { className: "dsm-sm_switchTrack" },
 					React.createElement("span", { className: "dsm-sm_switchThumb" })));
@@ -505,6 +520,9 @@ window.__ModuleLoader__.load({
 
 			var load = React.useCallback(function () {
 				setLoading(true); setError(null);
+				// A generated prompt is a snapshot of an older report; never let
+				// "Copy" hand the AI stale findings after a refresh.
+				setPrompt(""); setCopyMsg(null);
 				var my = ++seq.n;
 				api("doctor").then(function (r) {
 					if (my !== seq.n) return;
@@ -630,6 +648,11 @@ window.__ModuleLoader__.load({
 			// incrementing does not trigger a render by itself.
 			var seqPair = React.useState(function () { return { refresh: 0, plan: 0 }; });
 			var seq = seqPair[0];
+			// Stable latest-value box for includeOrphans: refresh() is a long-lived
+			// callback, but every status+plan pair it fetches must use the switch
+			// value at request time (GET /plan never includes orphans).
+			var orphansRefPair = React.useState(function () { return { current: false }; });
+			var orphansRef = orphansRefPair[0];
 			var previewPair = React.useState(false);
 			var showTargets = previewPair[0], setShowTargets = previewPair[1];
 
@@ -643,6 +666,7 @@ window.__ModuleLoader__.load({
 			var filter = filterPair[0], setFilter = filterPair[1];
 			var includeOrphans = orphansPair[0], setIncludeOrphans = orphansPair[1];
 			var tab = tabPair[0], setTab = tabPair[1];
+			orphansRef.current = includeOrphans;
 
 			// silent=true：保留现有列表与成功提示，仅顶部细进度条（归档/删除后用它，避免整页闪 loading）
 			// 注意：静默刷新不得清 message——否则刚设置的成功提示会立刻被抹掉。
@@ -651,9 +675,16 @@ window.__ModuleLoader__.load({
 				if (isSilent) setRefreshing(true);
 				else { setLoading(true); setMessage(null); setError(null); }
 				var my = ++seq.refresh;
-				Promise.all([api("status"), api("plan")]).then(function (vals) {
+				var myPlan = ++seq.plan; // a later plan request (e.g. toggling orphans) supersedes this one
+				var withOrphans = orphansRef.current === true;
+				// POST /purge without apply is the dry-run plan; unlike GET /plan it honours orphans.
+				Promise.all([api("status"), api("purge", { orphans: withOrphans })]).then(function (vals) {
 					if (my !== seq.refresh) return; // stale response
-					setReport(vals[0]); setPlan(vals[1]);
+					setReport(vals[0]);
+					if (myPlan === seq.plan) {
+						var p = vals[1];
+						setPlan(p && p.nothingToDo ? { targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } } : p);
+					}
 					setLoading(false); setRefreshing(false);
 					setSel(function (prev) {
 						var live = {};
@@ -699,7 +730,7 @@ window.__ModuleLoader__.load({
 				var my = ++seq.plan;
 				api("purge", { orphans: !!orphans }).then(function (p) {
 					if (my !== seq.plan) return;
-					if (p && p.nothingToDo) setPlan({ targets: [], totals: { sessions: 0, diskBytes: 0 } });
+					if (p && p.nothingToDo) setPlan({ targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } });
 					else setPlan(p);
 				}).catch(function (e) {
 					if (my !== seq.plan) return;
@@ -707,11 +738,8 @@ window.__ModuleLoader__.load({
 				});
 			}, []);
 
-			React.useEffect(function () {
-				if (!loading) refreshPlan(includeOrphans);
-			}, [includeOrphans, loading, refreshPlan]);
-
 			var runPurge = function () {
+				if (anyMutationBusy) return;
 				var n = plan && plan.totals ? plan.totals.sessions : 0;
 				if (typeof window !== "undefined" && window.confirm && !window.confirm(fill(L("confirmPurge"), { n: n }))) return;
 				setBusy(true); setMessage(null); setError(null);
@@ -728,6 +756,7 @@ window.__ModuleLoader__.load({
 			var archBusyPair = React.useState(null); // 正在处理的会话 id
 			var archBusy = archBusyPair[0], setArchBusy = archBusyPair[1];
 			var setArchived = function (s) {
+				if (anyMutationBusy) return;
 				if (!s.onDisk) { setError(L("noArchiveData")); return; }
 				var hide = !s.hidden;
 				var doIt = function () {
@@ -751,7 +780,7 @@ window.__ModuleLoader__.load({
 					}).finally(function () { setArchBusy(null); });
 				};
 				if (hide && typeof window !== "undefined" && window.confirm) {
-					var title = s.title || s.id;
+					var title = s.title || (s.subagent && s.subagent.label) || s.id;
 					if (!window.confirm(fill(L("archiveActiveConfirm"), { title: title }))) return;
 				}
 				doIt();
@@ -764,6 +793,7 @@ window.__ModuleLoader__.load({
 			var delBusy = delBusyPair[0], setDelBusy = delBusyPair[1];
 			var selIds = Object.keys(sel).filter(function (k) { return sel[k]; });
 			var toggleSel = function (id) {
+				if (anyMutationBusy) return;
 				var next = {}; for (var k in sel) next[k] = sel[k];
 				next[id] = !next[id]; setSel(next);
 			};
@@ -777,12 +807,16 @@ window.__ModuleLoader__.load({
 				}
 			};
 			var runDelete = function () {
+				if (anyMutationBusy) return;
 				if (selIds.length === 0) { setError(L("deleteNothing")); return; }
 				setDelBusy(true); setMessage(null); setError(null);
 				// 先 dry-run 拿到真正可删的数量与跳过原因，再让用户确认——否则“选了 5 个、删了 0 个”
 				// 只能事后看到，而且确认框里的数字是假的。
-				api("delete", { ids: selIds }).then(function (preview) {
-					var n = ((preview && preview.targets) || []).length;
+				var requested = selIds.slice(); // snapshot: UI is locked while busy, and apply only uses the previewed ids
+				api("delete", { ids: requested }).then(function (preview) {
+					var targets = (preview && preview.targets) || [];
+					var targetIds = targets.map(function (t) { return t.id; });
+					var n = targets.length;
 					var skipped = ((preview && preview.skipped) || []).length;
 					if (n === 0) {
 						setError(skipped ? L("deleteNothingEligible") : L("deleteNothing"));
@@ -790,7 +824,10 @@ window.__ModuleLoader__.load({
 					}
 					var text = fill(L("deleteConfirm"), { n: n }) + (skipped ? " " + fill(L("deleteSkipped"), { n: skipped }) : "");
 					if (typeof window !== "undefined" && window.confirm && !window.confirm(text)) return null;
-					return api("delete", { ids: selIds, apply: true }).then(function (r) {
+					// Only ids shown in the dry-run preview are sent to apply. If a previewed
+					// archived session was unarchived meanwhile the server skips it; a session
+					// that was skipped in the preview can never be added to this deletion.
+					return api("delete", { ids: targetIds, apply: true }).then(function (r) {
 						setMessage(fill(L("deleteDone"), { n: r.deleted || 0, size: fmtBytes(r.diskBytes || 0), dir: r.backupDir || "backup/" }));
 						setSel({});
 						refresh(true);
@@ -802,7 +839,11 @@ window.__ModuleLoader__.load({
 			// 批量归档/恢复（对当前勾选集）
 			var batchBusyPair = React.useState(false);
 			var batchBusy = batchBusyPair[0], setBatchBusy = batchBusyPair[1];
+			// One mutating operation at a time: checkboxes, archive/restore, delete and
+			// purge are all disabled while any request is in flight.
+			var anyMutationBusy = busy || delBusy || batchBusy || archBusy !== null;
 			var batchSetArchived = function (hide) {
+				if (anyMutationBusy) return;
 				if (selIds.length === 0) return;
 				if (hide && typeof window !== "undefined" && window.confirm && !window.confirm(fill(L("batchArchiveConfirm"), { n: selIds.length }))) return;
 				setBatchBusy(true); setMessage(null); setError(null);
@@ -823,10 +864,12 @@ window.__ModuleLoader__.load({
 					.finally(function () { setBatchBusy(false); });
 			};
 			var toggleAllShown = function () {
+				if (anyMutationBusy) return;
 				var next = {}; for (var k in sel) next[k] = sel[k];
 				// 列表只渲染前 200 行；全选也只选看得见的这 200 个，避免把
 				// 不可见会话悄悄塞进批量请求（后端上限 200）。
-				var visible = shown.slice(0, 200);
+				// Subagent/orphan rows are read-only here: they are not workspace members.
+				var visible = shown.slice(0, 200).filter(function (s) { return !isUnindexedStatus(s.status); });
 				var allChecked = visible.length > 0 && visible.every(function (s) { return next[s.id]; });
 				for (const s of visible) next[s.id] = !allChecked;
 				setSel(next);
@@ -847,7 +890,7 @@ window.__ModuleLoader__.load({
 				if (vis === "visible" && s.hidden) return false;
 				if (vis === "hidden" && !s.hidden) return false;
 				if (q) {
-					var hay = (String(s.title || "") + " " + s.id + " " + (s.workspaceTitles || []).join(" ")).toLowerCase();
+					var hay = (String(s.title || "") + " " + String((s.subagent && s.subagent.label) || "") + " " + s.id + " " + (s.workspaceTitles || []).join(" ")).toLowerCase();
 					if (!hay.includes(q)) return false;
 				}
 				return true;
@@ -895,10 +938,11 @@ window.__ModuleLoader__.load({
 			} else {
 				// ===== 会话标签页 =====
 				var hasVisible = shown.length > 0;
-				var allShownChecked = hasVisible && shown.slice(0, 200).every(function (s) { return !!sel[s.id]; });
+				var selectableShown = shown.slice(0, 200).filter(function (s) { return !isUnindexedStatus(s.status); });
+				var allShownChecked = selectableShown.length > 0 && selectableShown.every(function (s) { return !!sel[s.id]; });
 
 				// 统计条：总数 + 五种状态（用色点 + 数字，替代 6 张大卡）
-				var statDot = { active: "dsm-sm_dotActive", archived: "dsm-sm_dotWarn", tombstone: "dsm-sm_dotMuted", missing: "dsm-sm_dotWarn", orphan: "dsm-sm_dotMuted" };
+				var statDot = { active: "dsm-sm_dotActive", archived: "dsm-sm_dotWarn", tombstone: "dsm-sm_dotMuted", missing: "dsm-sm_dotWarn", orphan: "dsm-sm_dotMuted", subagent: "dsm-sm_dotMuted" };
 				var statsBar = summary && React.createElement("div", { className: "dsm-sm_stats" },
 					React.createElement("div", { className: "dsm-sm_stat" },
 						React.createElement("div", { className: "dsm-sm_statLabel" }, L("total")),
@@ -914,6 +958,9 @@ window.__ModuleLoader__.load({
 				// 归档不是“残留”：单独解释一句，避免用户以为已归档会话会被清理
 				var archivedNote = summary && summary.archived > 0 && React.createElement("div", { className: "dsm-sm_foot" },
 					fill(L("archivedHint"), { n: summary.archived }));
+				// Subagents are intentionally unindexed child transcripts: explain, never count as residue.
+				var subagentNote = summary && summary.subagent > 0 && React.createElement("div", { className: "dsm-sm_foot" },
+					fill(L("subagentHint"), { n: summary.subagent }));
 
 				// 清理卡（只清残留：墓碑 / 陈旧索引 / 缺会话目录的归档；孤儿可选）
 				var purgeBd = plan && plan.totals && plan.totals.breakdown;
@@ -926,7 +973,7 @@ window.__ModuleLoader__.load({
 					purgeBdText = bdParts.join(" · ");
 				}
 				var orphanCount = summary ? summary.orphan : 0;
-				var hasPurgeTargets = !!(plan.targets && plan.targets.length);
+				var hasPurgeTargets = !!(plan && plan.targets && plan.targets.length);
 				var purgeTargets = (plan && plan.targets) || [];
 				// 只有孤儿、没有墓碑/陈旧索引时，也要能把「连同孤儿」开关露出来
 				var showPurgeGroup = hasPurgeTargets || orphanCount > 0;
@@ -946,10 +993,18 @@ window.__ModuleLoader__.load({
 									React.createElement("div", null, L("purgeTargets") + " " + String(plan.totals ? plan.totals.sessions : 0)),
 									purgeBdText && React.createElement("div", { className: "dsm-sm_foot" }, purgeBdText),
 									React.createElement("div", { className: "dsm-sm_foot" }, L("reclaimed") + " " + fmtBytes(plan.totals ? plan.totals.diskBytes : 0))),
-								React.createElement(Button, { size: "sm", variant: "primary", disabled: busy, onClick: runPurge },
+								React.createElement(Button, { size: "sm", variant: "primary", disabled: anyMutationBusy, onClick: runPurge },
 									busy ? L("purging") : L("runPurge"))),
 							orphanCount > 0 && React.createElement("div", { className: "dsm-sm_prefRow" },
-								React.createElement(Switch, { checked: includeOrphans, onChange: function (v) { setIncludeOrphans(v); } }),
+								React.createElement(Switch, {
+									checked: includeOrphans, disabled: anyMutationBusy,
+									onChange: function (v) {
+										orphansRef.current = v === true;
+										setIncludeOrphans(v === true);
+										setPlan(null); // old plan belongs to the previous switch value; never confirm/apply it
+										refreshPlan(v === true);
+									},
+								}),
 								React.createElement("span", { className: "dsm-sm_prefGrow" }, L("purgeOrphans"))),
 							orphanCount > 0 && !includeOrphans && React.createElement("div", { className: "dsm-sm_prefRow" },
 								React.createElement("span", { className: clsx("dsm-sm_foot", "dsm-sm_footWarn") }, fill(L("purgeOrphanHint"), { n: orphanCount }))),
@@ -1030,14 +1085,14 @@ window.__ModuleLoader__.load({
 						React.createElement("span", { className: "dsm-sm_foot" }, fill(L("selected"), { n: selIds.length })),
 						selHiddenByFilter > 0 && React.createElement("span", { className: clsx("dsm-sm_foot", "dsm-sm_footWarn") },
 							"（" + fill(L("selHiddenByFilter"), { n: selHiddenByFilter }) + "）"),
-						React.createElement(Button, { size: "sm", variant: "ghost", disabled: batchBusy, onClick: function () { batchSetArchived(true); } },
+						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { batchSetArchived(true); } },
 							batchBusy ? L("archiving") : L("batchArchive")),
-						React.createElement(Button, { size: "sm", variant: "ghost", disabled: batchBusy, onClick: function () { batchSetArchived(false); } },
+						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { batchSetArchived(false); } },
 							L("batchUnarchive")),
-						React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm_danger", disabled: delBusy || batchBusy, onClick: runDelete },
+						React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm_danger", disabled: anyMutationBusy, onClick: runDelete },
 							delBusy ? L("deleting") : L("batchDelete")),
 						React.createElement("div", { className: "dsm-sm_toolbarSpacer" }),
-						React.createElement(Button, { size: "sm", variant: "ghost", onClick: function () { setSel({}); } }, L("clearSelection"))),
+						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { setSel({}); } }, L("clearSelection"))),
 					// 列表（空态区分：无会话 vs 筛选无结果；后者给出清空入口）
 					!hasVisible
 						? React.createElement("div", { className: "dsm-sm_empty" },
@@ -1054,6 +1109,8 @@ window.__ModuleLoader__.load({
 								React.createElement("input", {
 									type: "checkbox", className: "dsm-sm_check",
 									checked: allShownChecked,
+									disabled: anyMutationBusy || selectableShown.length === 0,
+									"aria-label": L("selectAllShown"),
 									onChange: toggleAllShown,
 								}),
 								React.createElement("span", { className: "dsm-sm_prefGrow" }, L("selectAllShown")),
@@ -1061,18 +1118,21 @@ window.__ModuleLoader__.load({
 							shown.slice(0, 200).map(function (s) {
 								var isBusy = archBusy === s.id;
 								var noData = !s.onDisk;
+								var unindexed = isUnindexedStatus(s.status);
+								var shownTitle = s.title || (s.subagent && s.subagent.label) || s.id;
 								return React.createElement("div", { key: s.id, className: "dsm-sm_row" },
 									React.createElement("input", {
 										type: "checkbox", className: "dsm-sm_check",
-										"aria-label": s.title || s.id,
+										"aria-label": shownTitle,
 										checked: !!sel[s.id],
+										disabled: anyMutationBusy || unindexed,
 										onChange: function () { toggleSel(s.id); },
 									}),
 									React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_BADGE[s.status] || "dsm-sm_bMuted") }, L("status_" + s.status)),
 									s.status === "archived" && s.residual && React.createElement("span", { className: clsx("dsm-sm_badge", "dsm-sm_bMuted") }, L("residualArchived")),
 									s.hidden && React.createElement("span", { className: clsx("dsm-sm_badge", "dsm-sm_bMuted") }, L("hidden")),
 									React.createElement("div", { className: "dsm-sm_rowMain" },
-										React.createElement("div", { className: "dsm-sm_rowTitle" }, s.title || s.id),
+										React.createElement("div", { className: "dsm-sm_rowTitle" }, shownTitle),
 										React.createElement("div", { className: "dsm-sm_rowSub" }, s.id)),
 									React.createElement("div", { className: "dsm-sm_rowValues" },
 										React.createElement("span", { className: "dsm-sm_rowNum" }, s.onDisk ? fmtBytes(s.diskSize) : "-"),
@@ -1085,8 +1145,8 @@ window.__ModuleLoader__.load({
 										}, L("copyId")),
 										React.createElement(Button, {
 											size: "sm", variant: "ghost",
-											disabled: isBusy || noData,
-											title: noData ? L("noArchiveData") : undefined,
+											disabled: noData || unindexed || anyMutationBusy,
+											title: noData ? L("noArchiveData") : unindexed ? L("unindexedNotArchivable") : undefined,
 											onClick: function () { setArchived(s); },
 										}, isBusy ? L("archiving") : (s.hidden ? L("unarchive") : L("archive")))));
 							}),
@@ -1100,9 +1160,10 @@ window.__ModuleLoader__.load({
 						React.createElement("div", { className: "dsm-sm_okBanner" }, message)),
 					error && React.createElement("div", { className: "dsm-sm_bannerRow" },
 						React.createElement("div", { className: "dsm-sm_errorBanner" }, L("error") + ": " + error),
-						React.createElement("button", { className: "dsm-sm_bannerClose", title: L("dismiss"), onClick: function () { setError(null); } }, "×")),
+						React.createElement("button", { type: "button", className: "dsm-sm_bannerClose", title: L("dismiss"), "aria-label": L("dismiss"), onClick: function () { setError(null); } }, "×")),
 					statsBar,
 					archivedNote,
+					subagentNote,
 					listSection,
 					purgeCard);
 			}

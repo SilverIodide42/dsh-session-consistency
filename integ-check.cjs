@@ -43,7 +43,7 @@ import('./index.js').then(async (m) => {
       Object.assign(saved, def.factory(req));
     } } },
     navigator: { language: 'zh-CN' }, console,
-    fetch: (url) => fetch(`http://127.0.0.1:${port}${url}`),
+    fetch: (url, init) => fetch(`http://127.0.0.1:${port}${url}`, init),
     document: { querySelector() { return null; }, createElement(tag) { const el = { tagName: tag, dataset: {}, textContent: '' }; styleTags.push(el); return el; }, head: { appendChild() {} } },
   };
   vm.createContext(sandbox);

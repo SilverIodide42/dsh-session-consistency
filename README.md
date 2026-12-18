@@ -18,8 +18,10 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 本插件在 DSH 侧栏提供一个面板，把你从「手动翻文件 + 猜哪个能删」里解放出来：
 
-- **一眼看清**五个状态：`active` / `archived` / `tombstone` / `missing` / `orphan`
+- **一眼看清**六个状态：`active` / `archived` / `tombstone` / `missing` / `orphan` / `subagent`
 - **安全清理**：只清没有会话数据的残留（墓碑、陈旧索引、缺会话目录的归档），任何删除都先备份到 `backup/`
+- **在线一致**：破坏性操作经运行中宿主的 `WorkspaceRegistry` / `SessionProjectionCache` 服务同步内存与磁盘，宿主后续写入不会把已删条目复活
+- **保护子代理**：DSH 的 continuable 子代理记录本就不在侧栏索引中，单独显示为 `subagent`，不是孤儿、不参与任何清理，也不能在面板里归档/恢复/删除
 - **归档管理**：走宿主官方 RPC，归档=侧栏隐藏、恢复=重新出现；数据完好的归档会话不会被批量清理误伤
 - **工作区体检**：磁盘/重复文件/失效引用/备份/tmp，并生成可粘贴给 AI 的修复提示词
 
@@ -27,10 +29,10 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 | 标签/区块 | 功能 | API |
 |---|---|---|
-| 会话 · 统计条 | 总数 + 五状态（active / archived 残留 / tombstone / missing / orphan，带色点） | `GET /api/status` |
+| 会话 · 统计条 | 总数 + 六状态（active / archived / tombstone / missing / orphan / subagent，带色点） | `GET /api/status` |
 | 会话 · 统一会话列表 | 三维过滤（可见性 × 状态 × 文本搜索标题/ID）+ 行内归档/恢复 + 勾选；归档会话在同一列表内筛选 | — |
 | 会话 · 批量操作 | 勾选后浮出批量条：归档 / 恢复 / 删除选中 / 清空选择 | `POST /api/archive`、`POST /api/delete` |
-| 会话 · 清理 | 备份 + 清理残留：墓碑 / 陈旧索引 / 缺日志的归档（可勾选连孤儿）；可展开预览目标；恒先备份 | `GET /api/plan`、`POST /api/purge` |
+| 会话 · 清理 | 备份 + 清理残留：墓碑 / 陈旧索引 / 缺日志的归档（可勾选连真孤儿；子代理永不清）；可展开预览目标；恒先备份并通过宿主服务同步 | `GET /api/plan`、`POST /api/purge` |
 | 体检 | 工作区健康分 + 磁盘/重复/引用/备份/tmp（动态加载工作区 `tools/workspace-doctor/lib`，缺失时降级提示） | `GET /api/doctor` |
 | 体检 · AI 修复提示词 | 把体检发现整理成可粘贴给 AI 的修复提示词，一键复制 | `buildDoctorPrompt`（client 纯函数） |
 
@@ -46,14 +48,14 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 ### 方式一：下载预打包文件（推荐）
 
-从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.3.tgz`，解压到 DSH profile 的 `node_modules`：
+从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.4.tgz`，解压到 DSH profile 的 `node_modules`：
 
 ```powershell
 $dst = "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-session-consistency"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 $tmp = Join-Path $env:TEMP ("dsh-consistency-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-tar -xzf dsh-session-consistency-0.1.3.tgz -C $tmp
+tar -xzf dsh-session-consistency-0.1.4.tgz -C $tmp
 Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```
 
@@ -62,7 +64,7 @@ Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```bash
 dsh plugin --profile desktop add github:SilverIodide42/dsh-session-consistency
 # 或固定版本：
-pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.3
+pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.4
 ```
 
 ### 方式三：从源码复制（开发调试）
@@ -88,14 +90,17 @@ Copy-Item index.js,client.js,cordis.patch.yml,package.json,icon.svg,README.md,LI
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/session-consistency/api/status` | 全量会话 + 五状态摘要（只读） |
+| GET | `/session-consistency/api/status` | 全量会话 + 六状态摘要（只读；`summary.subagent` 为新增字段） |
 | GET | `/session-consistency/api/plan` | 清理计划（dry-run，只读） |
-| POST | `/session-consistency/api/purge` | `{}` → dry-run；`{apply:true}` → 备份+清理；`{orphans:true}` 纳入孤儿 |
+| POST | `/session-consistency/api/purge` | `{}` → dry-run；`{apply:true}` → 备份+经宿主清理；`{orphans:true}` 仅纳入真孤儿（`subagent` 永不清） |
 | GET | `/session-consistency/api/doctor` | 工作区体检（动态加载工作区 `tools/workspace-doctor/lib`；缺失时 500 + 面板降级提示） |
-| POST | `/session-consistency/api/archive` | `{ids:[], hide:true}` 归档 / `hide:false` 恢复，走宿主 `workspace/*` RPC |
-| POST | `/session-consistency/api/delete` | 永久删除三处数据；默认 dry-run，`apply:true` 才执行，恒先备份 |
+| GET | `/session-consistency/api/host` | 只读诊断：在线同步所需的 `workspaceRegistry`、`sessionProjectionCache.table`、live guard 是否可用及其形状 |
+| POST | `/session-consistency/api/archive` | `{ids:[], hide:true}` 归档 / `hide:false` 恢复，走宿主 `workspace/archiveSession` / `unarchiveSession` RPC；归档拒绝 `subagent`/`orphan` |
+| POST | `/session-consistency/api/delete` | 永久删除三处数据；默认 dry-run，`apply:true` 才执行，恒先备份并同步宿主；默认只删归档，未公开的 `includeUnhidden:true` 是显式强制旁路（会拒绝运行中的会话） |
 
-安全：loopback Host 围栏 + `sec-fetch-site: cross-site` 拒绝 + Origin 同源校验；purge/delete 恒先备份（workspace `backup/archived-sessions-<stamp>/`）。
+安全：loopback Host 围栏 + `sec-fetch-site: cross-site` 拒绝 + Origin 同源校验；purge/delete 恒先备份（workspace `backup/archived-sessions-<stamp>/`，含 `backup.json` 清单）。
+
+**在线一致性（0.1.4）**：DSH 0.3 的 `workspace.json` 与 projcache 以内存为权威副本，宿主下次归档/恢复/置顶会把整份内存状态写回磁盘。插件不再在宿主运行时直接改盘：清理/删除通过宿主自己的 `WorkspaceRegistry.unpinSession / unarchiveSession / workspace.detachSession` 与 `SessionProjectionCache.table.delete` 让内存与磁盘一起前进，并在完成后核对持久化索引与剩余缓存；拿不到宿主服务（非测试夹具）时宁可在备份前拒绝。日志识别覆盖宿主全部规范文件名 `session[.vN].jsonl[.zstd]`（含 `compression=none` 明文与历史 generation）。
 
 ## 面板挂载点
 
@@ -112,21 +117,32 @@ Copy-Item index.js,client.js,cordis.patch.yml,package.json,icon.svg,README.md,LI
 ├── client.js           # 浏览器半身：手写 __ModuleLoader__ 工厂（React，无构建）
 ├── icon.svg / LICENSE
 ├── README.md
+├── test-host.cjs       # 仅测试：带权威内存态的 WorkspaceRegistry / SessionProjectionCache 替身
 └── *-test.cjs / *-check.cjs / client-smoke.mjs / plugin-test.mjs
 ```
 
 ## 测试
 
 ```powershell
-node plugin-test.mjs    # 宿主半身 10 项（假 webServer + 真 HTTP + 假 .dsh 树，含 403/404 围栏、原子写入）
+node plugin-test.mjs    # 宿主半身 12 项（假 webServer + 真 HTTP + 假 .dsh 树 + mock 宿主服务；含六状态、子代理保护、宿主回写不复活、/host 诊断）
 node client-smoke.mjs   # 浏览器半身冒烟 2 项（假 ModuleLoader + 假 React + dsh 风格断言）
-node delete-test.cjs    # 永久删除 19 项（dry-run 只读/护栏拒绝未归档/三处删除/备份完整/清单校验/includeUnhidden/空 ids/pinned 清理）
+node delete-test.cjs    # 永久删除 22 项（dry-run 只读/护栏/三处删除/备份清单/includeUnhidden/宿主同步且回写不复活）
 node delete-ui-test.cjs # 列表 UI 13 项（合并列表/勾选框计数/统计条/批量条/仅孤儿时开关可见）
 node ux-test.cjs        # 交互体验 22 项（排序/空态出口/静默刷新/快捷键/无内联样式/删除预览/超时/竞态/复制 ID/体检重试）
 node integ-check.cjs    # 集成验证 8 项（真宿主路由 + 假 React 全链路渲染）
+node host-guard-test.cjs # 宿主安全护栏 17 项（缺服务拒绝、活会话拒绝、明文/v3/v0 日志删除备份、未装载陈旧缓存清理、UTF-8 分块）
+node safety-ui-test.cjs  # 行为级 UI 回归 34 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、体检提示词刷新）
 ```
 
-合计 **74 项**。
+合计 **130 项**。
+
+## 0.1.4 安全加固
+
+- **修掉「删了又回来」**：真实事故证据（本地备份目录 archived-sessions-20261217-211323-804-vht0）显示 0.1.3 直接改盘后，16 个已删 ID 被宿主内存旧态全部写回。0.1.4 的 purge/delete 经运行中宿主服务同步内存与持久态；测试替身会在删除后模拟宿主归档/置顶/回写缓存，断言已删 ID 不再复活。缺少宿主服务时在备份前拒绝，不再静默直改索引。
+- **子代理不再是孤儿**：识别 projcache `record.rows.subagent.identity`，新增独立状态 `subagent`（含 `subagent: {mode,label}`），列表显示其 label 且只读；`summary` 新增 `subagent` 计数；清理/孤儿开关/归档都不会触碰子代理。
+- **日志变体不再误判为残留**：按 DSH 0.3 规范识别 `session.jsonl`、`session.vN.jsonl` 及 `.zstd` 后缀；备份逐个校验实际日志文件大小，清单 `targets[].logFiles` 记录文件名。
+- **预防性删除**：删除先 dry-run，apply 只发送预览确认过的目标 ID；确认期间被归档/解归档不会让实际删除多于确认。所有破坏性/归档操作在途时锁定勾选、行操作、批量条与清理开关；孤儿开关切换立即作废旧计划，静默刷新也继续使用当前开关值，确认数字与实际一致。
+- **其它**：请求体 UTF-8 多字节跨块不再损坏；体检刷新会清空旧 AI 提示词；写请求超时提示明确「宿主可能仍会完成，重试前先刷新」；表头全选与错误关闭按钮补充可访问名称。
 
 ## 0.1.3 改进
 
@@ -167,6 +183,9 @@ node integ-check.cjs    # 集成验证 8 项（真宿主路由 + 假 React 全�
 
 - 工作区体检依赖工作区内 `tools/workspace-doctor/lib`，缺失时该标签页降级提示
 - 删除与清理会改动 DSH 数据目录，大规模清理建议先退出其他 DSH 实例
+- 在线同步依赖 DSH 0.3 运行时的 `ctx.get('workspaceRegistry')` / `sessionProjectionCache` 服务形状；服务缺失或形状变化时清理/删除会拒绝并保留备份前的原状。删除/清理中途文件系统失败不会自动回滚，错误会带上备份位置，可按 `backup.json` 手工恢复
+- 宿主会把刚归档/仍在运行的会话保留在 live Session store 中（归档只停工作不卸载）。v0.1.4 拒绝永久删除任何 live 会话以免边写边删；**刚归档的会话请重启 DSH 后再删除**。宿主同步阶段若中途失败，已完成的 unarchive/detach 不会自动补偿，可能留下暂未索引的数据文件；备份和 `backup.json` 可用于恢复，建议大清理前退出其他 DSH 实例
+- 只读缓存/索引在屏幕上的刷新仍受宿主内存态约束；极老旧 DSH 若把子代理写成其他字段，插件会保守按孤儿处理（仍先备份），升级到本版前请先确认孤儿不是子代理
 - 浏览器半身为手写工厂（无 tsdown/tsc），未做类型检查
 - 面板表格最多展示 200 行（可用状态/搜索过滤）
 
