@@ -90,6 +90,10 @@ process.env.DSH_HOME = dsh;
       && dry.value.targets.every((t) => t.hasLog === true && t.diskSize > 0 && t.logFiles.length === 1));
     const r = await post('/delete', { ids: [ID_A, ID_B, ID_S], apply: true });
     check('apply 删除三个归档会话并经宿主同步', r.ok && r.value.deleted === 3 && r.value.syncedWithHost === true);
+    check('宿主私有 header 索引同步遗忘已删会话', r.value.forgottenByHost === 2
+      && !host.registry.headers.has(ID_A) && !host.registry.headers.has(ID_B)
+      && !host.registry.sessionPaths.has(ID_A) && !host.registry.sessionPaths.has(ID_B)
+      && r.value.stillKnownByHost.length === 0);
     check('释放字节数按日志实际大小汇总', r.value.diskBytes === 1812);
     check('明文日志目录与缓存已删', !fs.existsSync(sessionDir(ID_A)) && !fs.existsSync(path.join(cacheDir, ID_A + '.json')));
     check('历史代日志目录与缓存已删', !fs.existsSync(sessionDir(ID_B)) && !fs.existsSync(path.join(cacheDir, ID_B + '.json')));
@@ -109,6 +113,11 @@ process.env.DSH_HOME = dsh;
       && host.registry.archivedSessionIds.length === 0
       && JSON.stringify(host.registry.list().find((w) => w.id === 'ws-k').sessionIds) === JSON.stringify([ID_LIVE])
       && !fs.existsSync(path.join(cacheDir, ID_A + '.json')) && !fs.existsSync(path.join(cacheDir, ID_B + '.json')) && !fs.existsSync(path.join(cacheDir, ID_S + '.json')));
+    let unknownRejected = false;
+    try { await host.registry.archiveSession(ID_A); } catch (e) { unknownRejected = /WorkspaceUnknownSessionError/.test(String(e.message)); }
+    check('已遗忘会话再归档被宿主以 unknown 拒绝', unknownRejected
+      && host.registry.archivedSessionIds.length === 0
+      && !JSON.parse(fs.readFileSync(indexFile, 'utf8')).global.archivedSessionIds.includes(ID_A));
     server.close();
   }
 

@@ -48,14 +48,14 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 ### 方式一：下载预打包文件（推荐）
 
-从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.4.tgz`，解压到 DSH profile 的 `node_modules`：
+从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.5.tgz`，解压到 DSH profile 的 `node_modules`：
 
 ```powershell
 $dst = "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-session-consistency"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 $tmp = Join-Path $env:TEMP ("dsh-consistency-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-tar -xzf dsh-session-consistency-0.1.4.tgz -C $tmp
+tar -xzf dsh-session-consistency-0.1.5.tgz -C $tmp
 Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```
 
@@ -64,7 +64,7 @@ Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```bash
 dsh plugin --profile desktop add github:SilverIodide42/dsh-session-consistency
 # 或固定版本：
-pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.4
+pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.5
 ```
 
 ### 方式三：从源码复制（开发调试）
@@ -94,13 +94,17 @@ Copy-Item index.js,client.js,cordis.patch.yml,package.json,icon.svg,README.md,LI
 | GET | `/session-consistency/api/plan` | 清理计划（dry-run，只读） |
 | POST | `/session-consistency/api/purge` | `{}` → dry-run；`{apply:true}` → 备份+经宿主清理；`{orphans:true}` 仅纳入真孤儿（`subagent` 永不清） |
 | GET | `/session-consistency/api/doctor` | 工作区体检（动态加载工作区 `tools/workspace-doctor/lib`；缺失时 500 + 面板降级提示） |
-| GET | `/session-consistency/api/host` | 只读诊断：在线同步所需的 `workspaceRegistry`、`sessionProjectionCache.table`、live guard 是否可用及其形状 |
+| GET | `/session-consistency/api/host` | 只读诊断：在线同步所需的 `workspaceRegistry`、`sessionProjectionCache.table`、live guard 是否可用及其形状；加 `?ids=a,b` 逐个报告该会话在宿主各层（live / header 索引 / 归档集 / 持久化列表）是否仍被知晓 |
 | POST | `/session-consistency/api/archive` | `{ids:[], hide:true}` 归档 / `hide:false` 恢复，走宿主 `workspace/archiveSession` / `unarchiveSession` RPC；归档拒绝 `subagent`/`orphan` |
 | POST | `/session-consistency/api/delete` | 永久删除三处数据；默认 dry-run，`apply:true` 才执行，恒先备份并同步宿主；默认只删归档，未公开的 `includeUnhidden:true` 是显式强制旁路（会拒绝运行中的会话） |
+
+`purge`/`delete` 的 apply 结果含 `forgottenByHost`（本次从宿主内存 header 索引移除的会话数）与 `stillKnownByHost`（宿主仍知晓的 ID 及途径，非空表示该会话在别处仍活跃，之后可能被重新归档）。
 
 安全：loopback Host 围栏 + `sec-fetch-site: cross-site` 拒绝 + Origin 同源校验；purge/delete 恒先备份（workspace `backup/archived-sessions-<stamp>/`，含 `backup.json` 清单）。
 
 **在线一致性（0.1.4）**：DSH 0.3 的 `workspace.json` 与 projcache 以内存为权威副本，宿主下次归档/恢复/置顶会把整份内存状态写回磁盘。插件不再在宿主运行时直接改盘：清理/删除通过宿主自己的 `WorkspaceRegistry.unpinSession / unarchiveSession / workspace.detachSession` 与 `SessionProjectionCache.table.delete` 让内存与磁盘一起前进，并在完成后核对持久化索引与剩余缓存；拿不到宿主服务（非测试夹具）时宁可在备份前拒绝。日志识别覆盖宿主全部规范文件名 `session[.vN].jsonl[.zstd]`（含 `compression=none` 明文与历史 generation）。
+
+**幽灵会话（0.1.5）**：只摘索引还不够。宿主 `WorkspaceRegistry` 另有一份**内存 header 索引**（`headers` / `sessionPaths`），启动时从持久化列表建立、运行期不清。会话文件删掉后它仍留在索引里，于是宿主的 `sessionKnown()` 闸门放行后续任何 `archiveSession` 请求，把 ID 直接写回 `archivedSessionIds`——表现是「清理成功，过一会儿又出现」，直到重启 DSH 才停。0.1.5 在文件删除后同步移除该 ID 在这四个私有容器里的条目（形状不符则拒绝，不盲改），并用与 `sessionKnown()` 等价的三段检查复核宿主确实不再知晓它。
 
 ## 面板挂载点
 
@@ -130,11 +134,17 @@ node delete-test.cjs    # 永久删除 22 项（dry-run 只读/护栏/三处删�
 node delete-ui-test.cjs # 列表 UI 13 项（合并列表/勾选框计数/统计条/批量条/仅孤儿时开关可见）
 node ux-test.cjs        # 交互体验 22 项（排序/空态出口/静默刷新/快捷键/无内联样式/删除预览/超时/竞态/复制 ID/体检重试）
 node integ-check.cjs    # 集成验证 8 项（真宿主路由 + 假 React 全链路渲染）
-node host-guard-test.cjs # 宿主安全护栏 17 项（缺服务拒绝、活会话拒绝、明文/v3/v0 日志删除备份、未装载陈旧缓存清理、UTF-8 分块）
+node host-guard-test.cjs # 宿主安全护栏 19 项（缺服务拒绝、活会话拒绝、明文/v3/v0 日志删除备份、未装载陈旧缓存清理、宿主私有 header 索引遗忘与归档拒绝、UTF-8 分块）
 node safety-ui-test.cjs  # 行为级 UI 回归 34 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、体检提示词刷新）
 ```
 
-合计 **130 项**。
+合计 **132 项**（含「已遗忘会话再归档被宿主以 unknown 拒绝」回归）。
+
+## 0.1.5 修复
+
+- **修掉「清理后又回来」的第二种形态**：真实事故——6 个带日志的归档会话在 0.1.4 下被 delete 两次、purge 一次，仍反复出现在 `archivedSessionIds`。根因是宿主内存 header 索引让已删会话保持「已知」，任何归档请求都能把它写回。现在删除/清理在文件 unlink 之后移除宿主私有 header 索引条目并复核；之后对它的归档请求由宿主自己以 `WorkspaceUnknownSessionError` 拒绝。
+- `GET /host?ids=` 只读诊断：逐个报告会话在 live store / header 索引 / 归档集 / 持久化列表的存在性，用来区分「文件还在」「只是归档标记」「宿主仍记着」三种残留。
+- apply 结果新增 `forgottenByHost` 与 `stillKnownByHost`。
 
 ## 0.1.4 安全加固
 

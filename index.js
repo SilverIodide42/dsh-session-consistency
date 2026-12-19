@@ -420,6 +420,7 @@ function hostCapabilities(ctx) {
     registry: { available: false },
     projectionCache: { available: false, table: false },
     liveGuard: false,
+    registryInternals: { accessible: false },
   }
   const sessions = hostService(ctx, 'sessions')
   out.liveGuard = !!(sessions && typeof sessions.get === 'function')
@@ -433,6 +434,15 @@ function hostCapabilities(ctx) {
       out.registry.pinned = state.pinned.length
       out.registry.workspaces = state.workspaces.length
       out.registry.indexedSessions = state.workspaces.reduce((n, ws) => n + rawWorkspaceSessionIds(ws).length, 0)
+      // The registry's in-memory header index keeps a deleted session "known"
+      // until the host restarts, which is what lets it be re-archived. Private
+      // in TypeScript, but a plain property at runtime; reported read-only.
+      if (reg.headers && typeof reg.headers.has === 'function') {
+        out.registryInternals.accessible = true
+        out.registryInternals.headerCount = reg.headers.size
+        out.registryInternals.sessionPathCount = reg.sessionPaths?.size ?? null
+        out.registryInternals.missingPathCount = reg.missingSessionPaths?.size ?? null
+      }
     } catch (e) { out.registry.shape = 'unexpected'; out.registry.error = e.message }
   }
   const cache = hostService(ctx, 'sessionProjectionCache')
@@ -441,6 +451,27 @@ function hostCapabilities(ctx) {
     out.projectionCache.table = !!(cache.table && typeof cache.table.delete === 'function' && typeof cache.table.get === 'function')
   }
   return out
+}
+
+/** Read-only: where does the running host still know a session id? Explains why a
+ *  cleaned id can be re-archived (the in-memory header index outlives the files). */
+async function hostKnowledge(ctx, ids) {
+  const sessions = hostService(ctx, 'sessions')
+  const reg = hostService(ctx, 'workspaceRegistry')
+  const persistence = hostService(ctx, 'sessionPersistence')
+  let stored = null
+  if (persistence && typeof persistence.list === 'function') {
+    try { stored = new Set((await persistence.list()).map(s => String(s?.header?.id ?? s?.id))) }
+    catch (e) { stored = { error: e.message } }
+  }
+  return [...new Set(ids.map(String))].slice(0, 200).map(id => ({
+    id,
+    live: !!(sessions && typeof sessions.get === 'function' && sessions.get(id) !== undefined),
+    headerIndexed: !!(reg && reg.headers && typeof reg.headers.has === 'function' && reg.headers.has(id)),
+    sessionPathKnown: !!(reg && reg.sessionPaths && reg.sessionPaths.has && reg.sessionPaths.has(id)),
+    archived: !!(reg && Array.isArray(reg.archivedSessionIds) && reg.archivedSessionIds.includes(id)),
+    stored: stored instanceof Set ? stored.has(id) : stored,
+  }))
 }
 
 /** A live session has authoritative state in memory; removing its files is not safe. */
@@ -484,6 +515,53 @@ function rawWorkspaceSessionIds(ws) {
   return rec && Array.isArray(rec.sessionIds) ? rec.sessionIds : (ws && Array.isArray(ws.sessionIds) ? ws.sessionIds : [])
 }
 
+/** The registry's private in-memory header index. A session whose files are gone
+ *  stays "known" here until the host restarts, so any later archiveSession request
+ *  succeeds and writes the id straight back into archivedSessionIds — the cleanup
+ *  appears to work, then the session returns. There is no public API to forget one
+ *  session, so remove the entries directly, but only on a shape we recognise. */
+function headerIndexShapes(reg) {
+  const maps = ['headers', 'sessionPaths', 'invalidSessionPaths']
+  const sets = ['missingSessionPaths']
+  for (const k of maps) {
+    const v = reg[k]
+    if (v !== undefined && !(v instanceof Map || (v && typeof v.delete === 'function' && typeof v.has === 'function' && typeof v.size === 'number'))) {
+      throw new Error(`workspaceRegistry.${k} has an unexpected shape; refusing to edit the host header index`)
+    }
+  }
+  for (const k of sets) {
+    const v = reg[k]
+    if (v !== undefined && !(v instanceof Set || (v && typeof v.delete === 'function' && typeof v.has === 'function' && typeof v.size === 'number'))) {
+      throw new Error(`workspaceRegistry.${k} has an unexpected shape; refusing to edit the host header index`)
+    }
+  }
+  return { maps: maps.filter(k => reg[k] !== undefined), sets: sets.filter(k => reg[k] !== undefined) }
+}
+
+/** Drop one id from the registry's in-memory header index. Returns what was removed. */
+function forgetHeaderIndex(reg, id, shapes) {
+  const removed = {}
+  for (const k of shapes.maps) { if (reg[k].has(id)) { reg[k].delete(id); removed[k] = true } }
+  for (const k of shapes.sets) { if (reg[k].has(id)) { reg[k].delete(id); removed[k] = true } }
+  return removed
+}
+
+/** Equivalent of the registry's private sessionKnown(): live store, header index, or
+ *  a fresh persistence listing. Used to prove the host no longer knows a removed id. */
+async function hostKnowsSession(ctx, reg, id) {
+  const sessions = hostService(ctx, 'sessions')
+  if (sessions && typeof sessions.get === 'function' && sessions.get(String(id)) !== undefined) return 'live'
+  if (reg && reg.headers && typeof reg.headers.has === 'function' && reg.headers.has(String(id))) return 'header-index'
+  const persistence = hostService(ctx, 'sessionPersistence')
+  if (persistence && typeof persistence.list === 'function') {
+    try {
+      const list = await persistence.list()
+      if (list.some(s => String(s?.header?.id ?? s?.id) === String(id))) return 'stored'
+    } catch { /* a failing listing is not proof of knowledge; report unknown below */ }
+  }
+  return null
+}
+
 /** Remove ids from the live WorkspaceRegistry (memory + durable write chain). */
 async function removeFromHostRegistry(ctx, ids, indexFile) {
   const reg = hostService(ctx, 'workspaceRegistry')
@@ -492,6 +570,8 @@ async function removeFromHostRegistry(ctx, ids, indexFile) {
     throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
   }
   assertHostRegistry(reg)
+  // Fail closed before touching anything if the private index has an unknown shape.
+  const shapes = headerIndexShapes(reg)
   let removedArchived = 0; let removedSessionIds = 0; let removedPinned = 0
   for (const rawId of ids) {
     const id = String(rawId)
@@ -532,6 +612,44 @@ async function removeFromHostRegistry(ctx, ids, indexFile) {
     if (notPersisted.length > 0) throw new Error(`workspace.json still lists ${notPersisted.join(', ')} after host sync`)
   }
   return { mode: 'host', removedArchived, removedSessionIds, removedPinned }
+}
+
+/** After the files are gone, make the running host forget the removed sessions and
+ *  prove it. Must run AFTER the logs are unlinked: the persistence listing is one of
+ *  the knowledge sources, so checking it earlier would always report "stored".
+ *  Never throws on a host without the private index — the result says what happened. */
+async function forgetRemovedSessions(ctx, ids) {
+  const reg = hostService(ctx, 'workspaceRegistry')
+  const out = { forgotten: 0, headerIndex: false, stillKnown: [] }
+  if (!reg) return out
+  let shapes
+  try { shapes = headerIndexShapes(reg) }
+  catch (e) { out.headerIndex = 'unexpected-shape: ' + e.message; return out }
+  out.headerIndex = shapes.maps.length + shapes.sets.length > 0
+  if (out.headerIndex) {
+    for (const rawId of ids) {
+      const removed = forgetHeaderIndex(reg, String(rawId), shapes)
+      if (Object.keys(removed).length > 0) out.forgotten += 1
+    }
+  }
+  for (const rawId of ids) {
+    const via = await hostKnowsSession(ctx, reg, String(rawId))
+    if (via) out.stillKnown.push({ id: String(rawId), via })
+  }
+  return out
+}
+
+/** Unlink the backed-up files of every target (logs, leftover cache). */
+function unlinkTargets(plan) {
+  let removedDirs = 0; let removedCache = 0
+  for (const t of plan.targets) {
+    if (t.diskDir && fs.existsSync(t.diskDir)) { fs.rmSync(t.diskDir, { recursive: true, force: true }); removedDirs += 1 }
+    // The live table only knows records it loaded. A physically present cache
+    // file that the host dropped (stale/bad record) is a no-op for table.delete,
+    // so remove any leftover file ourselves after the host sync.
+    if (t.cacheFile && fs.existsSync(t.cacheFile)) { fs.rmSync(t.cacheFile, { force: true }); removedCache += 1 }
+  }
+  return { removedDirs, removedCache }
 }
 
 /** Drop projection-cache records through the live cache service (memory + disk). */
@@ -584,23 +702,20 @@ async function applyPurge(plan, backupDir, ctx) {
   const manifestFile = backupAll(plan, backupDir, 'purge')
   let removed = { removedArchived: 0, removedSessionIds: 0, removedPinned: 0 }
   let liveSync = false
+  let forget = { forgotten: 0, headerIndex: false, stillKnown: [] }
   try {
     // Mutate live services first (they persist memory+disk together), then unlink logs.
     await removeFromHostProjectionCache(ctx, ids)
     const regRes = await removeFromHostRegistry(ctx, ids, plan.indexFile)
     liveSync = regRes.mode === 'host'
     if (liveSync) removed = regRes
-    for (const t of plan.targets) {
-      if (t.diskDir && fs.existsSync(t.diskDir)) fs.rmSync(t.diskDir, { recursive: true, force: true })
-      // The live table only knows records it loaded. A physically present cache
-      // file that the host dropped (stale/bad record) is a no-op for table.delete,
-      // so remove any leftover file ourselves after the host sync.
-      if (t.cacheFile && fs.existsSync(t.cacheFile)) fs.rmSync(t.cacheFile, { force: true })
-    }
+    unlinkTargets(plan)
     if (!liveSync) {
       const raw = JSON.parse(fs.readFileSync(plan.indexFile, 'utf8'))
       removed = removeIdsFromIndex(raw, ids)
       writeIndexAtomic(plan.indexFile, raw)
+    } else {
+      forget = await forgetRemovedSessions(ctx, ids)
     }
   } catch (error) {
     throw withBackupLocation(error, backupDir)
@@ -612,6 +727,10 @@ async function applyPurge(plan, backupDir, ctx) {
     removedSessionIds: removed.removedSessionIds,
     removedPinned: removed.removedPinned,
     syncedWithHost: liveSync,
+    forgottenByHost: forget.forgotten,
+    // Non-empty means the running host still knows a removed id (e.g. it is live
+    // elsewhere); a later archive request could then bring it back.
+    stillKnownByHost: forget.stillKnown,
     backupDir,
     backupManifest: manifestFile,
   }
@@ -677,22 +796,23 @@ async function applyDelete(plan, backupDir, ctx) {
   let removedDirs = 0
   let removedCache = 0
   let liveSync = false
+  let forget = { forgotten: 0, headerIndex: false, stillKnown: [] }
   try {
     const cacheRes = await removeFromHostProjectionCache(ctx, ids)
-    if (cacheRes.mode === 'host') removedCache = cacheRes.removed
     const regRes = await removeFromHostRegistry(ctx, ids, plan.indexFile)
     liveSync = regRes.mode === 'host'
     if (liveSync) removed = regRes
-    for (const t of plan.targets) {
-      if (t.diskDir && fs.existsSync(t.diskDir)) { fs.rmSync(t.diskDir, { recursive: true, force: true }); removedDirs += 1 }
-      // Leftover physical cache the live host table did not hold (table.delete is
-      // a no-op for unknown keys) still has to be removed after the host sync.
-      if (t.cacheFile && fs.existsSync(t.cacheFile)) { fs.rmSync(t.cacheFile, { force: true }); removedCache += 1 }
-    }
+    // removedCache keeps its established meaning: every cache record removed,
+    // whether by the host table or as a leftover file the host table did not hold.
+    const unlinked = unlinkTargets(plan)
+    removedDirs = unlinked.removedDirs
+    removedCache = (cacheRes.mode === 'host' ? cacheRes.removed : 0) + unlinked.removedCache
     if (!liveSync) {
       const raw = JSON.parse(fs.readFileSync(plan.indexFile, 'utf8'))
       removed = removeIdsFromIndex(raw, ids)
       writeIndexAtomic(plan.indexFile, raw)
+    } else {
+      forget = await forgetRemovedSessions(ctx, ids)
     }
   } catch (error) {
     throw withBackupLocation(error, backupDir)
@@ -706,6 +826,8 @@ async function applyDelete(plan, backupDir, ctx) {
     removedSessionIds: removed.removedSessionIds,
     removedPinned: removed.removedPinned,
     syncedWithHost: liveSync,
+    forgottenByHost: forget.forgotten,
+    stillKnownByHost: forget.stillKnown,
     backupDir,
     backupManifest: manifestFile,
   }
@@ -972,7 +1094,11 @@ function buildRoute(ctx) {
         return writeJson(res, { ok: true, value: report })
       }
       if (method === 'GET' && routePath === '/session-consistency/api/host') {
-        return writeJson(res, { ok: true, value: hostCapabilities(ctx) })
+        const query = new URL(req.url ?? '', 'http://x')
+        const ids = (query.searchParams.get('ids') ?? '').split(',').map(s => s.trim()).filter(s => SESSION_ID_RE.test(s))
+        const value = hostCapabilities(ctx)
+        if (ids.length > 0) value.knowledge = await hostKnowledge(ctx, ids)
+        return writeJson(res, { ok: true, value })
       }
       if (method === 'POST' && routePath === '/session-consistency/api/archive') {
         const body = await readJsonBody(req)

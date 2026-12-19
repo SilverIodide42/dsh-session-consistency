@@ -12,6 +12,14 @@ function createMockHost(dshDir) {
   const registry = {
     raw,
     writes: 0,
+    // Private in-memory indexes of the real WorkspaceRegistry (TypeScript
+    // `private`, plain properties at runtime). They are seeded once at startup
+    // from stored headers only: a session file written later is deliberately
+    // absent here, like the stale/never-loaded cache record in the guard test.
+    headers: new Map(),
+    sessionPaths: new Map(),
+    invalidSessionPaths: new Map(),
+    missingSessionPaths: new Set(),
     persist() {
       this.writes += 1;
       const tmp = indexFile + '.mockhost-' + process.pid;
@@ -50,6 +58,13 @@ function createMockHost(dshDir) {
     // Host-initiated writes used by resurrection tests (not called by the plugin).
     async archiveSession(id) {
       const list = this.raw.global.archivedSessionIds || [];
+      if (list.includes(id)) return;
+      // Mirrors WorkspaceRegistry.sessionKnown(): live store or the private
+      // header index. Persistence is already empty for deleted sessions in
+      // these fixtures, so a forgotten id must be rejected as unknown.
+      if (services.sessions.get(id) === undefined && !this.headers.has(id)) {
+        throw new Error(`WorkspaceUnknownSessionError(${id}, 'archive')`);
+      }
       if (!list.includes(id)) { this.raw.global.archivedSessionIds = [...list, id]; this.persist(); }
     },
     async pinSession(id) {
@@ -89,6 +104,14 @@ function createMockHost(dshDir) {
     sessionProjectionCache: projectionCache,
     sessions: { get() { return undefined; } },
   };
+  const initiallyKnown = new Set([
+    ...Object.values(raw.tables && raw.tables.workspaces || {}).flatMap((ws) => ws.sessionIds || []),
+    ...(raw.global && raw.global.archivedSessionIds || []),
+  ]);
+  for (const id of initiallyKnown) {
+    registry.headers.set(id, { id });
+    registry.sessionPaths.set(id, path.join(dshDir, 'sessions', 'ws-key-1', id));
+  }
   return {
     registry,
     projectionCache,
