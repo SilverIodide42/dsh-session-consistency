@@ -16,7 +16,7 @@ import('./index.js').then(async (m) => {
   const port = server.address().port;
 
   // 2) client.js + 完整假 React
-  const code = fs.readFileSync('client.js', 'utf8');
+  const code = fs.readFileSync(require('node:path').join(__dirname, 'client.js'), 'utf8');
   const saved = {};
   const hooks = [];
   let hookIdx = 0;

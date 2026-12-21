@@ -1,7 +1,7 @@
 // 体验特性验证：静默刷新不闪屏 / 排序 / banner 自动消失 / 空态区分 / 进��条
 const fs = require('fs');
 const vm = require('vm');
-const code = fs.readFileSync('client.js', 'utf8');
+const code = fs.readFileSync(require('path').join(__dirname, 'client.js'), 'utf8');
 
 const boxes = [];
 let hi = 0;
@@ -113,7 +113,7 @@ const check = (n, c) => { console.log((c ? '✔' : '✖') + ' ' + n); c ? pass++
   check('孤儿未勾选时给出提示', code.includes('purgeOrphanHint'));
 
   // 13. 0.1.3 新增：目标预览 / 批量归档确认 / 超时 / 竞态 / 复制 ID / 体检重试
-  check('清理目标可预览', code.includes('purgePreviewShow') && code.includes('showTargets && purgeTargets.length'));
+  check('清理目标可预览', code.includes('purgePreviewShow') && code.includes('showTargets && !planLoading && purgeTargets.length'));
   check('批量归档有确认', code.includes('batchArchiveConfirm'));
   check('请求带超时与 AbortController', code.includes('AbortController') && code.includes('request timed out after'));
   check('刷新有竞态防护', code.includes('++seq.refresh') && code.includes('my !== seq.refresh'));

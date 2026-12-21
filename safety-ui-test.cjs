@@ -290,7 +290,7 @@ const check = (name, cond) => { console.log((cond ? '✔' : '✖') + ' ' + name)
     const rowCbs = busyTree.filter((n) => n.t === 'input' && n.p && n.p.type === 'checkbox' && n.p['aria-label'] !== '全选当前筛选结果');
     const rowArchiveBtns = busyTree.filter((n) => n.t === h.Button && Array.isArray(n.c) && n.c.length === 1 && ['归档', '恢复'].includes(n.c[0]));
     check('删除请求在途时全选与行复选框禁用', headerBusy && headerBusy.p.disabled === true && rowCbs.length === 2 && rowCbs.every((n) => n.p.disabled === true));
-    check('删除请求在途时行归档/批量操作禁用', rowArchiveBtns.length === 2 && rowArchiveBtns.every((n) => n.p.disabled === true) && h.buttons('删除中…').length === 1 && h.buttons('删除中…').every((n) => n.p.disabled === true));
+    check('删除请求在途时行归档/批量操作禁用', rowArchiveBtns.length === 2 && rowArchiveBtns.every((n) => n.p.disabled === true) && h.buttons('预览中…').length === 1 && h.buttons('预览中…').every((n) => n.p.disabled === true));
     releaseDryRun();
     await h.flush(12);
     const applyCall = api.calls.find((c) => c.path === 'delete' && c.body && c.body.apply === true);

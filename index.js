@@ -54,7 +54,13 @@ const PLUGIN_VERSION = (() => {
 // 会话 ID 两种形态：老版 session-<uuid> 与新版裸 <uuid>（2026-10-25 实测 DSH 新建会话无前缀）
 const UUID_STR = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SESSION_ID_RE = new RegExp('^(?:session-)?' + UUID_STR + '$', 'i')
-const MAX_BODY_BYTES = 65536
+// Archive/delete still cap ids at 1000; the larger body budget leaves room for
+// a preview-bound purge carrying several thousand concrete target ids.
+const MAX_BODY_BYTES = 262144
+// 1000 UUIDs fit comfortably inside MAX_BODY_BYTES. The old 200-id limit
+// silently contradicted the panel's "select all shown" action once a user
+// accumulated selections across filters.
+const MAX_BATCH_IDS = 1000
 
 /** Same semantics as @deepseek-ai/dsh-home-paths (DSH_HOME or ~/.dsh). */
 function resolveDshHome() {
@@ -89,7 +95,11 @@ function scanSessionDirs(dshDir) {
           if (!LOG_FILE_RE.test(name)) continue
           try {
             const fst = fs.statSync(path.join(sDir, name))
-            if (!fst.isFile()) continue
+            // A zero-byte file is not a committed DSH log: materialization
+            // writes the header atomically, and sessionPersistence.list()
+            // ignores empty/unreadable generations. Counting an empty
+            // placeholder as "the chat is still here" would hide residue.
+            if (!fst.isFile() || fst.size <= 0) continue
             logFiles.push({ name, size: fst.size })
             size = (size ?? 0) + fst.size
             mtimeMs = Math.max(mtimeMs ?? 0, fst.mtimeMs)
@@ -157,7 +167,7 @@ function readIndex(dshDir) {
   return { file, raw, archived, activeMap }
 }
 
-function buildReport(dshDir) {
+function buildReport(dshDir, { subagentIds = null, subagentScanError = null } = {}) {
   const dirs = scanSessionDirs(dshDir)
   const cache = scanProjcache(dshDir)
   let index
@@ -176,12 +186,16 @@ function buildReport(dshDir) {
     const hasLog = !!(d && d.hasLog)
     const onDisk = hasLog
     const inCache = !!c
-    // 归档优先：真实 DSH 数据里 archivedSessionIds 是 sessionIds 的子集，
+    // 子代理优先于索引/归档状态：DSH 子代理的日志头带 origin:"subagent"，
+    // 它永远不是可清理/可归档的工作区会话。只依赖 projcache 会在一份缺失
+    // 或损坏的缓存上把子代理误判成孤儿，因此这里同时接受宿主持久化头。
+    const isSubagent = !!(c?.meta?.subagent || (subagentIds && subagentIds.has(id)))
+    // 归档优先于 active：真实 DSH 数据里 archivedSessionIds 是 sessionIds 的子集，
     // 先判 active 会把所有归档会话误报成 active（归档数恒为 0）。
     let status
-    if (hidden) status = hasLog ? 'archived' : 'tombstone'
+    if (isSubagent) status = 'subagent'
+    else if (hidden) status = hasLog ? 'archived' : 'tombstone'
     else if (inIndex) status = hasLog ? 'active' : 'missing'
-    else if (c?.meta?.subagent) status = 'subagent'
     else status = 'orphan'
     // 残留 = 墓碑、陈旧索引、以及没有日志的归档；日志还在的归档会话不参与批量清理。
     const residual = status === 'tombstone' || status === 'missing'
@@ -198,7 +212,7 @@ function buildReport(dshDir) {
       mtime: d?.mtimeMs ?? c?.mtimeMs ?? null,
       inCache,
       title: c?.meta?.title ?? null,
-      subagent: c?.meta?.subagent ?? null,
+      subagent: isSubagent ? (c?.meta?.subagent ?? { mode: null, label: null }) : null,
       createdAt: c?.meta?.createdAt ?? null,
       workspaceKey: d?.workspaceKey ?? null,
       workspaceTitles: index.activeMap.get(id) ?? [],
@@ -206,7 +220,7 @@ function buildReport(dshDir) {
   }
   sessions.sort((a, b) => (b.mtime ?? 0) - (a.mtime ?? 0))
   const by = k => sessions.filter(s => s.status === k).length
-  return {
+  const report = {
     dshDir,
     indexFile: index.file,
     sessions,
@@ -221,14 +235,32 @@ function buildReport(dshDir) {
       missing: by('missing'),
     },
   }
+  if (subagentScanError) report.warnings = ['host subagent scan failed: ' + subagentScanError]
+  return report
 }
 
 function collectPurgeTargets(report, { includeOrphans = false } = {}) {
   return report.sessions.filter(s => s.residual || (includeOrphans && s.status === 'orphan'))
 }
 
-function buildPurgePlan(dshDir, { includeOrphans = false } = {}) {
-  const report = buildReport(dshDir)
+function purgePlanTotals(targets) {
+  return {
+    sessions: targets.length,
+    diskBytes: targets.reduce((n, t) => n + (t.diskSize ?? 0), 0),
+    dirCount: targets.filter(t => t.diskDir).length,
+    cacheCount: targets.filter(t => t.cacheFile).length,
+    indexEntries: targets.length,
+    breakdown: {
+      archived: targets.filter(t => t.status === 'archived').length,
+      tombstone: targets.filter(t => t.status === 'tombstone').length,
+      missing: targets.filter(t => t.status === 'missing').length,
+      orphan: targets.filter(t => t.status === 'orphan').length,
+    },
+  }
+}
+
+function buildPurgePlan(dshDir, { includeOrphans = false, subagentIds = null, subagentScanError = null } = {}) {
+  const report = buildReport(dshDir, { subagentIds, subagentScanError })
   if (report.error) return report
   const dirs = scanSessionDirs(dshDir)
   const cache = scanProjcache(dshDir)
@@ -250,19 +282,8 @@ function buildPurgePlan(dshDir, { includeOrphans = false } = {}) {
     dshDir,
     indexFile: report.indexFile,
     targets,
-    totals: {
-      sessions: targets.length,
-      diskBytes: targets.reduce((n, t) => n + (t.diskSize ?? 0), 0),
-      dirCount: targets.filter(t => t.diskDir).length,
-      cacheCount: targets.filter(t => t.cacheFile).length,
-      indexEntries: targets.length,
-      breakdown: {
-        archived: targets.filter(t => t.status === 'archived').length,
-        tombstone: targets.filter(t => t.status === 'tombstone').length,
-        missing: targets.filter(t => t.status === 'missing').length,
-        orphan: targets.filter(t => t.status === 'orphan').length,
-      },
-    },
+    totals: purgePlanTotals(targets),
+    ...(report.warnings ? { warnings: report.warnings } : {}),
   }
 }
 
@@ -284,8 +305,10 @@ function resolveBackupDir(dshDir, indexFile) {
   try {
     const raw = JSON.parse(fs.readFileSync(indexFile, 'utf8'))
     const defId = raw?.global?.defaultWorkspaceId
-    const ws = raw?.tables?.workspaces?.[defId] ?? Object.values(raw?.tables?.workspaces ?? {})[0]
-    if (ws?.path) return path.join(ws.path, 'backup', `archived-sessions-${backupStamp()}`)
+    const candidates = [raw?.tables?.workspaces?.[defId], ...Object.values(raw?.tables?.workspaces ?? {})]
+    for (const ws of candidates) {
+      if (ws?.path && fs.existsSync(ws.path)) return path.join(ws.path, 'backup', `archived-sessions-${backupStamp()}`)
+    }
   } catch { /* fall through */ }
   return path.join(dshDir, 'backup', `archived-sessions-${backupStamp()}`)
 }
@@ -351,7 +374,7 @@ function writeBackupManifest(backupDir, kind, plan) {
 /** Rewrite workspace.json atomically: a crash must not leave a half-written
  *  index behind. The rollback copy lives in the backup dir, not in storages/. */
 function writeIndexAtomic(file, raw) {
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   fs.writeFileSync(tmp, JSON.stringify(raw, null, 2) + '\n', 'utf8')
   try {
     fs.renameSync(tmp, file)
@@ -420,10 +443,13 @@ function hostCapabilities(ctx) {
     registry: { available: false },
     projectionCache: { available: false, table: false },
     liveGuard: false,
+    persistence: { available: false },
     registryInternals: { accessible: false },
   }
   const sessions = hostService(ctx, 'sessions')
   out.liveGuard = !!(sessions && typeof sessions.get === 'function')
+  const persistence = hostService(ctx, 'sessionPersistence')
+  out.persistence.available = !!(persistence && typeof persistence.list === 'function')
   const reg = hostService(ctx, 'workspaceRegistry')
   if (reg) {
     out.registry.available = true
@@ -453,24 +479,65 @@ function hostCapabilities(ctx) {
   return out
 }
 
+/** Read the host's persistence listing once. Callers must not turn a failed
+ *  listing into "nothing is stored": that is the difference between a
+ *  verified cleanup and an unverified one. */
+async function listStoredSessions(ctx) {
+  const persistence = hostService(ctx, 'sessionPersistence')
+  if (!persistence || typeof persistence.list !== 'function') {
+    return { available: false, sessions: null, error: null }
+  }
+  try {
+    const list = await persistence.list()
+    if (!Array.isArray(list)) {
+      return { available: true, sessions: null, error: 'sessionPersistence.list() did not return an array' }
+    }
+    return { available: true, sessions: list, error: null }
+  } catch (e) {
+    return { available: true, sessions: null, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+function storedSessionId(s) {
+  return String(s?.header?.id ?? s?.id)
+}
+
+/** DSH marks delegated child sessions with header.origin === "subagent" (and
+ *  a parent/depth). The projcache is only a cache, so a missing/corrupt cache
+ *  must never turn a subagent into an "orphan" eligible for cleanup. */
+async function scanHostSubagents(ctx) {
+  const stored = await listStoredSessions(ctx)
+  if (!stored.available) {
+    return isOfflineFixture(ctx)
+      ? { ids: null, error: null }
+      : { ids: null, error: 'sessionPersistence service is unavailable' }
+  }
+  if (!stored.sessions) return { ids: null, error: stored.error }
+  const ids = new Set()
+  for (const snap of stored.sessions) {
+    const h = snap?.header ?? snap
+    if (!h || typeof h !== 'object') continue
+    const delegated = h.origin === 'subagent'
+      || (h.origin === undefined && h.parentSession !== undefined && Number(h.delegationDepth) > 0)
+    if (delegated) ids.add(storedSessionId(snap))
+  }
+  return { ids, error: null }
+}
+
 /** Read-only: where does the running host still know a session id? Explains why a
  *  cleaned id can be re-archived (the in-memory header index outlives the files). */
 async function hostKnowledge(ctx, ids) {
   const sessions = hostService(ctx, 'sessions')
   const reg = hostService(ctx, 'workspaceRegistry')
-  const persistence = hostService(ctx, 'sessionPersistence')
-  let stored = null
-  if (persistence && typeof persistence.list === 'function') {
-    try { stored = new Set((await persistence.list()).map(s => String(s?.header?.id ?? s?.id))) }
-    catch (e) { stored = { error: e.message } }
-  }
+  const listing = await listStoredSessions(ctx)
+  const stored = listing.sessions ? new Set(listing.sessions.map(storedSessionId)) : null
   return [...new Set(ids.map(String))].slice(0, 200).map(id => ({
     id,
     live: !!(sessions && typeof sessions.get === 'function' && sessions.get(id) !== undefined),
     headerIndexed: !!(reg && reg.headers && typeof reg.headers.has === 'function' && reg.headers.has(id)),
     sessionPathKnown: !!(reg && reg.sessionPaths && reg.sessionPaths.has && reg.sessionPaths.has(id)),
     archived: !!(reg && Array.isArray(reg.archivedSessionIds) && reg.archivedSessionIds.includes(id)),
-    stored: stored instanceof Set ? stored.has(id) : stored,
+    stored: stored instanceof Set ? stored.has(id) : (listing.error ? { error: listing.error } : listing.available ? [] : null),
   }))
 }
 
@@ -521,6 +588,12 @@ function rawWorkspaceSessionIds(ws) {
  *  appears to work, then the session returns. There is no public API to forget one
  *  session, so remove the entries directly, but only on a shape we recognise. */
 function headerIndexShapes(reg) {
+  // The private header index is the exact reason deleted sessions used to
+  // resurrect. If a host version removes/renames it we cannot prove the host
+  // forgot an id, so refuse to treat the index as "empty" behind the scenes.
+  if (reg.headers === undefined) {
+    throw new Error('workspaceRegistry.headers is missing; refusing to assume the host header index is empty')
+  }
   const maps = ['headers', 'sessionPaths', 'invalidSessionPaths']
   const sets = ['missingSessionPaths']
   for (const k of maps) {
@@ -544,22 +617,6 @@ function forgetHeaderIndex(reg, id, shapes) {
   for (const k of shapes.maps) { if (reg[k].has(id)) { reg[k].delete(id); removed[k] = true } }
   for (const k of shapes.sets) { if (reg[k].has(id)) { reg[k].delete(id); removed[k] = true } }
   return removed
-}
-
-/** Equivalent of the registry's private sessionKnown(): live store, header index, or
- *  a fresh persistence listing. Used to prove the host no longer knows a removed id. */
-async function hostKnowsSession(ctx, reg, id) {
-  const sessions = hostService(ctx, 'sessions')
-  if (sessions && typeof sessions.get === 'function' && sessions.get(String(id)) !== undefined) return 'live'
-  if (reg && reg.headers && typeof reg.headers.has === 'function' && reg.headers.has(String(id))) return 'header-index'
-  const persistence = hostService(ctx, 'sessionPersistence')
-  if (persistence && typeof persistence.list === 'function') {
-    try {
-      const list = await persistence.list()
-      if (list.some(s => String(s?.header?.id ?? s?.id) === String(id))) return 'stored'
-    } catch { /* a failing listing is not proof of knowledge; report unknown below */ }
-  }
-  return null
 }
 
 /** Remove ids from the live WorkspaceRegistry (memory + durable write chain). */
@@ -617,25 +674,42 @@ async function removeFromHostRegistry(ctx, ids, indexFile) {
 /** After the files are gone, make the running host forget the removed sessions and
  *  prove it. Must run AFTER the logs are unlinked: the persistence listing is one of
  *  the knowledge sources, so checking it earlier would always report "stored".
+ *  The listing is read ONCE for the whole batch (the old per-id loop re-listed the
+ *  entire session corpus for every removed id). A failing listing is reported as
+ *  unverified instead of being mistaken for proof that the host forgot everything.
  *  Never throws on a host without the private index — the result says what happened. */
 async function forgetRemovedSessions(ctx, ids) {
   const reg = hostService(ctx, 'workspaceRegistry')
-  const out = { forgotten: 0, headerIndex: false, stillKnown: [] }
+  const idList = [...new Set([...ids].map(String))]
+  const out = { forgotten: 0, headerIndex: false, stillKnown: [], verified: false }
   if (!reg) return out
   let shapes
   try { shapes = headerIndexShapes(reg) }
-  catch (e) { out.headerIndex = 'unexpected-shape: ' + e.message; return out }
+  catch (e) {
+    out.headerIndex = 'unexpected-shape: ' + e.message
+    out.verificationError = e.message
+    return out
+  }
   out.headerIndex = shapes.maps.length + shapes.sets.length > 0
   if (out.headerIndex) {
-    for (const rawId of ids) {
-      const removed = forgetHeaderIndex(reg, String(rawId), shapes)
+    for (const id of idList) {
+      const removed = forgetHeaderIndex(reg, id, shapes)
       if (Object.keys(removed).length > 0) out.forgotten += 1
     }
   }
-  for (const rawId of ids) {
-    const via = await hostKnowsSession(ctx, reg, String(rawId))
-    if (via) out.stillKnown.push({ id: String(rawId), via })
+  const sessions = hostService(ctx, 'sessions')
+  const listing = await listStoredSessions(ctx)
+  const stored = listing.sessions ? new Set(listing.sessions.map(storedSessionId)) : null
+  for (const id of idList) {
+    let via = null
+    if (sessions && typeof sessions.get === 'function' && sessions.get(id) !== undefined) via = 'live'
+    else if (reg.headers && typeof reg.headers.has === 'function' && reg.headers.has(id)) via = 'header-index'
+    else if (stored && stored.has(id)) via = 'stored'
+    if (via) out.stillKnown.push({ id, via })
   }
+  out.verified = listing.available && stored !== null
+  if (listing.error) out.verificationError = listing.error
+  else if (!listing.available) out.verificationError = 'sessionPersistence service is unavailable; host verification incomplete'
   return out
 }
 
@@ -655,9 +729,12 @@ function unlinkTargets(plan) {
 /** Drop projection-cache records through the live cache service (memory + disk). */
 async function removeFromHostProjectionCache(ctx, ids) {
   const svc = hostService(ctx, 'sessionProjectionCache')
-  if (!svc) return { mode: 'filesystem', removed: 0 }
+  if (!svc) {
+    if (isOfflineFixture(ctx)) return { mode: 'filesystem', removed: 0 }
+    throw new Error('running DSH sessionProjectionCache service is unavailable: refusing to edit projcache files behind the host')
+  }
   const table = svc.table
-  if (!table || typeof table.delete !== 'function') {
+  if (!table || typeof table.delete !== 'function' || typeof table.get !== 'function') {
     throw new Error('sessionProjectionCache service has no usable table; refusing to edit projcache files behind the running host')
   }
   let removed = 0
@@ -673,11 +750,47 @@ async function removeFromHostProjectionCache(ctx, ids) {
   return { mode: 'host', removed }
 }
 
+/** Fail-closed preflight BEFORE any backup or mutation. The old order deleted
+ *  projection-cache records first and only then discovered that the registry's
+ *  private header index had an unexpected shape, leaving a partial mutation
+ *  behind. Every service and shape the mutation relies on is checked here. */
+function assertMutationPreconditions(ctx) {
+  if (isOfflineFixture(ctx)) return
+  const reg = hostService(ctx, 'workspaceRegistry')
+  if (!reg) {
+    throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
+  }
+  assertHostRegistry(reg)
+  headerIndexShapes(reg)
+  const cache = hostService(ctx, 'sessionProjectionCache')
+  if (!cache) {
+    throw new Error('running DSH sessionProjectionCache service is unavailable: refusing to edit projcache files behind the host')
+  }
+  if (!cache.table || typeof cache.table.delete !== 'function' || typeof cache.table.get !== 'function') {
+    throw new Error('sessionProjectionCache service has no usable table; refusing to edit projcache files behind the running host')
+  }
+  const sessions = hostService(ctx, 'sessions')
+  if (!sessions || typeof sessions.get !== 'function') {
+    throw new Error('running DSH sessions service is unavailable: refusing to delete sessions without the live-session guard')
+  }
+  const persistence = hostService(ctx, 'sessionPersistence')
+  if (!persistence || typeof persistence.list !== 'function') {
+    throw new Error('running DSH sessionPersistence service is unavailable: refusing to mutate sessions without subagent detection and deletion verification')
+  }
+}
+
 /** Backup files + index manifest; must finish before any deletion or host mutation. */
 function backupAll(plan, backupDir, kind) {
-  fs.mkdirSync(backupDir, { recursive: true })
+  // Create the leaf non-recursively: if a stamp ever collides, abort rather
+  // than silently merging two operations' backups into one directory.
+  fs.mkdirSync(path.dirname(backupDir), { recursive: true })
+  fs.mkdirSync(backupDir)
   for (const t of plan.targets) backupTarget(t, backupDir)
-  fs.copyFileSync(plan.indexFile, path.join(backupDir, 'workspace.json.before'))
+  const indexCopy = path.join(backupDir, 'workspace.json.before')
+  fs.copyFileSync(plan.indexFile, indexCopy)
+  if (fileSize(indexCopy) !== fileSize(plan.indexFile)) {
+    throw new Error(`backup verification failed: workspace.json.before size mismatch`)
+  }
   return writeBackupManifest(backupDir, kind, plan)
 }
 
@@ -693,16 +806,13 @@ function withBackupLocation(error, backupDir) {
 async function applyPurge(plan, backupDir, ctx) {
   const ids = new Set(plan.targets.map(t => t.id))
   assertNoLiveSessions(ctx, ids)
-  // Fail closed before backing up/mutating anything when the live registry is unusable.
-  const reg = hostService(ctx, 'workspaceRegistry')
-  if (!reg && !isOfflineFixture(ctx)) {
-    throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
-  }
-  if (reg) assertHostRegistry(reg)
+  // Fail closed before backing up/mutating anything when any live service or
+  // private-index shape is unusable.
+  assertMutationPreconditions(ctx)
   const manifestFile = backupAll(plan, backupDir, 'purge')
   let removed = { removedArchived: 0, removedSessionIds: 0, removedPinned: 0 }
   let liveSync = false
-  let forget = { forgotten: 0, headerIndex: false, stillKnown: [] }
+  let forget = { forgotten: 0, headerIndex: false, stillKnown: [], verified: false }
   try {
     // Mutate live services first (they persist memory+disk together), then unlink logs.
     await removeFromHostProjectionCache(ctx, ids)
@@ -731,6 +841,8 @@ async function applyPurge(plan, backupDir, ctx) {
     // Non-empty means the running host still knows a removed id (e.g. it is live
     // elsewhere); a later archive request could then bring it back.
     stillKnownByHost: forget.stillKnown,
+    hostVerified: liveSync ? forget.verified === true : null,
+    hostVerificationError: forget.verificationError ?? null,
     backupDir,
     backupManifest: manifestFile,
   }
@@ -742,8 +854,8 @@ async function applyPurge(plan, backupDir, ctx) {
 // 安全护栏：只允许删除「已归档（隐藏中）」的会话；孤儿/活跃会话必须显式 force。
 
 /** 删除计划：{ targets: [{id, status, hidden, diskDir, cacheFile, title, diskSize}], totals } */
-function buildDeletePlan(dshDir, ids, { includeUnhidden = false } = {}) {
-  const report = buildReport(dshDir)
+function buildDeletePlan(dshDir, ids, { includeUnhidden = false, subagentIds = null, subagentScanError = null } = {}) {
+  const report = buildReport(dshDir, { subagentIds, subagentScanError })
   if (report.error) return report
   const dirs = scanSessionDirs(dshDir)
   const cache = scanProjcache(dshDir)
@@ -752,6 +864,12 @@ function buildDeletePlan(dshDir, ids, { includeUnhidden = false } = {}) {
   const skipped = []
   for (const s of report.sessions) {
     if (!want.has(s.id)) continue
+    // Subagents are protected regardless of includeUnhidden or a stale
+    // archive flag. The force bypass is for unarchived user sessions only.
+    if (s.status === 'subagent' || s.subagent) {
+      skipped.push({ id: s.id, reason: 'subagent-protected' })
+      continue
+    }
     if (!s.hidden && !includeUnhidden) { skipped.push({ id: s.id, reason: 'not-archived' }); continue }
     const d = dirs.get(s.id)
     const c = cache.get(s.id)
@@ -780,23 +898,20 @@ function buildDeletePlan(dshDir, ids, { includeUnhidden = false } = {}) {
       // 无磁盘/无缓存的纯索引残留（missing/tombstone）——删除它们只清索引条目，释放 0 字节
       indexOnly: targets.filter(t => !t.diskDir && !t.cacheFile).length,
     },
+    ...(report.warnings ? { warnings: report.warnings } : {}),
   }
 }
 
 async function applyDelete(plan, backupDir, ctx) {
   const ids = new Set(plan.targets.map(t => t.id))
   assertNoLiveSessions(ctx, ids)
-  const reg = hostService(ctx, 'workspaceRegistry')
-  if (!reg && !isOfflineFixture(ctx)) {
-    throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
-  }
-  if (reg) assertHostRegistry(reg)
+  assertMutationPreconditions(ctx)
   const manifestFile = backupAll(plan, backupDir, 'delete')
   let removed = { removedArchived: 0, removedSessionIds: 0, removedPinned: 0 }
   let removedDirs = 0
   let removedCache = 0
   let liveSync = false
-  let forget = { forgotten: 0, headerIndex: false, stillKnown: [] }
+  let forget = { forgotten: 0, headerIndex: false, stillKnown: [], verified: false }
   try {
     const cacheRes = await removeFromHostProjectionCache(ctx, ids)
     const regRes = await removeFromHostRegistry(ctx, ids, plan.indexFile)
@@ -828,9 +943,20 @@ async function applyDelete(plan, backupDir, ctx) {
     syncedWithHost: liveSync,
     forgottenByHost: forget.forgotten,
     stillKnownByHost: forget.stillKnown,
+    hostVerified: liveSync ? forget.verified === true : null,
+    hostVerificationError: forget.verificationError ?? null,
     backupDir,
     backupManifest: manifestFile,
   }
+}
+
+/** Serialize this process's archive/purge/delete operations so two plugin
+ *  requests cannot interleave preview, backup, host sync and unlink steps. */
+let mutationTail = Promise.resolve()
+function runExclusive(task) {
+  const result = mutationTail.then(task, task)
+  mutationTail = result.then(() => undefined, () => undefined)
+  return result
 }
 
 // ---------- doctor (integrated from tools/workspace-doctor) ----------
@@ -841,8 +967,10 @@ function resolveWorkspaceRoot(dshDir) {
     const raw = JSON.parse(fs.readFileSync(path.join(dshDir, WORKSPACE_JSON), 'utf8'))
     const defId = raw?.global?.defaultWorkspaceId
     const wsList = Object.values(raw?.tables?.workspaces ?? {})
-    const ws = raw?.tables?.workspaces?.[defId] ?? wsList[0]
-    if (ws?.path && fs.existsSync(ws.path)) return ws.path
+    const candidates = [raw?.tables?.workspaces?.[defId], ...wsList]
+    for (const ws of candidates) {
+      if (ws?.path && fs.existsSync(ws.path)) return ws.path
+    }
   } catch { /* fall through */ }
   return null
 }
@@ -913,17 +1041,14 @@ async function runDoctor(dshDir, { skip = [] } = {}) {
  *  因此复用宿主 webServer 的实际监听端口：插件与宿主同进程，直接从 ctx 拿不到，
  *  退而求其次：宿主 RPC 也可用进程内 service 调用——但插件拿不到 workspaceController
  *  句柄，所以走 loopback HTTP。端口由首次请求时自动探测（默认端口写死会随启动漂移）。 */
-let hostBase = null
 function detectHostBase(ctx) {
-  if (hostBase) return hostBase
   // DSH web GUI 端口每次启动不同；从 webServer 插件上下文里找监听端口
   const candidates = []
   if (ctx?.webServer?.port) candidates.push(ctx.webServer.port)
   if (ctx?.webServer?.address) { try { const a = ctx.webServer.address(); if (a?.port) candidates.push(a.port) } catch { /* ignore */ } }
   if (process.env.DSH_PORT) candidates.push(Number(process.env.DSH_PORT))
   if (process.env.DSH_WEB_URL) { try { candidates.push(new URL(process.env.DSH_WEB_URL).port) } catch { /* ignore */ } }
-  hostBase = candidates.length ? `http://127.0.0.1:${candidates[0]}` : null
-  return hostBase
+  return candidates.length ? `http://127.0.0.1:${candidates[0]}` : null
 }
 
 /** 手铸 dsh-auth cookie（与宿主同款 HMAC，凭 .credentials.yaml 的 browser-session secret） */
@@ -932,7 +1057,7 @@ function mintCookie(base) {
   const credPath = path.join(resolveDshHome(), '.credentials.yaml')
   const raw = fs.readFileSync(credPath, 'utf8')
   const keyIdx = raw.indexOf('client-connection/browser-session')
-  const m = keyIdx >= 0 ? raw.slice(keyIdx).match(/secret:\s*([A-Za-z0-9_-]+)\s/) : null
+  const m = keyIdx >= 0 ? raw.slice(keyIdx).match(/secret:\s*["']?([A-Za-z0-9_+/=-]+)["']?/) : null
   if (!m) throw new Error('browser-session secret not found in .credentials.yaml')
   const secret = Buffer.from(m[1].replaceAll('-', '+').replaceAll('_', '/'), 'base64')
   const b64u = (b) => Buffer.from(b).toString('base64').replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/u, '')
@@ -1055,6 +1180,15 @@ function isTrusted(req) {
 }
 
 function buildRoute(ctx) {
+  const reportWithHostSubagents = async (dshDir) => {
+    const scan = await scanHostSubagents(ctx)
+    return buildReport(dshDir, { subagentIds: scan.ids, subagentScanError: scan.error })
+  }
+  const requireSubagentScan = (scan, action) => {
+    if (scan && scan.error) {
+      throw new ApiError(503, `host session metadata unavailable (${scan.error}); refusing ${action} because a child transcript could be mistaken for an orphan`)
+    }
+  }
   const handler = async (req, res) => {
     if (!isTrusted(req)) return writeJson(res, { ok: false, error: { message: 'untrusted host' } }, 403)
     const routePath = (req.url ?? '').split(/[?#]/, 1)[0]
@@ -1064,28 +1198,53 @@ function buildRoute(ctx) {
       // The handler receives the FULL url (host prefix semantics: req.url
       // keeps /session-consistency/api), same as the usage panel's route.
       if (method === 'GET' && routePath === '/session-consistency/api/status') {
-        const report = buildReport(dshHome)
+        const report = await reportWithHostSubagents(dshHome)
         if (report.error) throw new ApiError(500, report.error)
         return writeJson(res, { ok: true, value: report })
       }
       if (method === 'GET' && routePath === '/session-consistency/api/plan') {
-        const plan = buildPurgePlan(dshHome, { includeOrphans: false })
+        const scan = await scanHostSubagents(ctx)
+        const plan = buildPurgePlan(dshHome, { includeOrphans: false, subagentIds: scan.ids, subagentScanError: scan.error })
         if (plan.error) throw new ApiError(500, plan.error)
         return writeJson(res, { ok: true, value: plan })
       }
       if (method === 'POST' && routePath === '/session-consistency/api/purge') {
         const body = await readJsonBody(req)
         const includeOrphans = body?.orphans === true
-        const plan = buildPurgePlan(dshHome, { includeOrphans })
-        if (plan.error) throw new ApiError(500, plan.error)
-        if (plan.targets.length === 0) {
-          return writeJson(res, { ok: true, value: { purged: 0, nothingToDo: true } })
-        }
         if (body?.apply !== true) {
+          const scan = await scanHostSubagents(ctx)
+          if (includeOrphans) requireSubagentScan(scan, 'orphan-inclusive cleanup')
+          const plan = buildPurgePlan(dshHome, { includeOrphans, subagentIds: scan.ids, subagentScanError: scan.error })
+          if (plan.error) throw new ApiError(500, plan.error)
+          if (plan.targets.length === 0) {
+            return writeJson(res, { ok: true, value: { purged: 0, nothingToDo: true } })
+          }
           return writeJson(res, { ok: true, value: { dryRun: true, ...plan } })
         }
-        const backupDir = resolveBackupDir(dshHome, plan.indexFile ?? path.join(dshHome, WORKSPACE_JSON))
-        const result = await applyPurge(plan, backupDir, ctx)
+        const result = await runExclusive(async () => {
+          // Recompute under the mutation lock. If the caller previewed concrete
+          // target ids, intersect with them: residue that appeared after the
+          // preview must never be purged by a confirmation the user gave for a
+          // different set of targets.
+          assertMutationPreconditions(ctx)
+          const scan = await scanHostSubagents(ctx)
+          if (includeOrphans) requireSubagentScan(scan, 'orphan-inclusive cleanup')
+          let plan = buildPurgePlan(dshHome, { includeOrphans, subagentIds: scan.ids, subagentScanError: scan.error })
+          if (plan.error) throw new ApiError(500, plan.error)
+          let skippedPreview = 0
+          if (Array.isArray(body?.ids)) {
+            const want = new Set(body.ids.filter(x => typeof x === 'string'))
+            const previewed = plan.targets.filter(t => want.has(t.id))
+            skippedPreview = [...want].filter(id => !previewed.some(t => t.id === id)).length
+            plan = { ...plan, targets: previewed, totals: purgePlanTotals(previewed) }
+          }
+          if (plan.targets.length === 0) {
+            return { purged: 0, nothingToDo: true, skippedPreview }
+          }
+          const backupDir = resolveBackupDir(dshHome, plan.indexFile ?? path.join(dshHome, WORKSPACE_JSON))
+          const applied = await applyPurge(plan, backupDir, ctx)
+          return skippedPreview ? { ...applied, skippedPreview } : applied
+        })
         return writeJson(res, { ok: true, value: result })
       }
       if (method === 'GET' && routePath === '/session-consistency/api/doctor') {
@@ -1102,28 +1261,38 @@ function buildRoute(ctx) {
       }
       if (method === 'POST' && routePath === '/session-consistency/api/archive') {
         const body = await readJsonBody(req)
-        const ids = Array.isArray(body?.ids) ? body.ids.filter((x) => typeof x === 'string') : []
+        const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.filter((x) => typeof x === 'string'))] : []
         if (ids.length === 0) throw new ApiError(400, 'ids[] required')
-        if (ids.length > 200) throw new ApiError(400, 'too many ids (max 200)')
+        if (ids.length > MAX_BATCH_IDS) throw new ApiError(400, `too many ids (max ${MAX_BATCH_IDS})`)
         const hide = body?.hide !== false
         // Subagent/orphan transcripts are intentionally outside the workspace index:
         // never turn them into archive entries (or let a batch silently include them).
         let allowed = ids
         const blocked = []
-        if (hide) {
-          const report = buildReport(dshHome)
-          if (report.error) throw new ApiError(500, report.error)
-          const byId = new Map(report.sessions.map(s => [s.id, s]))
-          allowed = []
-          for (const id of ids) {
-            const s = byId.get(id)
-            if (s && (s.status === 'subagent' || s.status === 'orphan')) {
-              blocked.push({ id, ok: false, error: `${s.status} session is not a workspace member; refusing to archive` })
-            } else allowed.push(id)
+        const scan = await scanHostSubagents(ctx)
+        requireSubagentScan(scan, hide ? 'archive' : 'restore')
+        const report = buildReport(dshHome, { subagentIds: scan.ids, subagentScanError: scan.error })
+        if (report.error) throw new ApiError(500, report.error)
+        const byId = new Map(report.sessions.map(s => [s.id, s]))
+        allowed = []
+        for (const id of ids) {
+          const s = byId.get(id)
+          if (s && (s.status === 'subagent' || s.subagent)) {
+            blocked.push({ id, ok: false, error: `${s.status === 'subagent' ? 'subagent' : 'orphan'} session is not a workspace member; refusing to ${hide ? 'archive' : 'restore'}` })
+          } else if (s && !s.onDisk) {
+            blocked.push({ id, ok: false, error: `session has no log data; refusing to ${hide ? 'archive' : 'restore'}` })
+          } else if (hide && s && !s.inIndex) {
+            // Archiving a new session requires workspace membership; restoring
+            // an already-archived one does not: DSH deliberately keeps
+            // archivedSessionIds when a workspace registration is deleted, so
+            // a hidden, log-intact session may be absent from workspace.sessionIds.
+            blocked.push({ id, ok: false, error: `${s.status === 'orphan' ? 'orphan' : s.status} session is not a workspace member; refusing to archive` })
+          } else {
+            allowed.push(id)
           }
         }
         const value = allowed.length > 0
-          ? await setArchived(ctx, hostBaseFromReq(req), allowed, hide, body?.stopActivity !== false)
+          ? await runExclusive(() => setArchived(ctx, hostBaseFromReq(req), allowed, hide, body?.stopActivity !== false))
           : { changed: 0, results: [] }
         if (blocked.length > 0) value.results = [...blocked, ...value.results]
         return writeJson(res, { ok: true, value })
@@ -1131,19 +1300,31 @@ function buildRoute(ctx) {
       // 永久删除（仅归档会话；dry-run 默认，apply 才真删，恒先备份）
       if (method === 'POST' && routePath === '/session-consistency/api/delete') {
         const body = await readJsonBody(req)
-        const ids = Array.isArray(body?.ids) ? body.ids.filter((x) => typeof x === 'string') : []
+        const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.filter((x) => typeof x === 'string'))] : []
         if (ids.length === 0) throw new ApiError(400, 'ids[] required')
-        if (ids.length > 200) throw new ApiError(400, 'too many ids (max 200)')
-        const plan = buildDeletePlan(dshHome, ids, { includeUnhidden: body?.includeUnhidden === true })
-        if (plan.error) throw new ApiError(500, plan.error)
+        if (ids.length > MAX_BATCH_IDS) throw new ApiError(400, `too many ids (max ${MAX_BATCH_IDS})`)
+        const includeUnhidden = body?.includeUnhidden === true
         if (body?.apply !== true) {
+          const scan = await scanHostSubagents(ctx)
+          requireSubagentScan(scan, 'permanent deletion')
+          const plan = buildDeletePlan(dshHome, ids, { includeUnhidden, subagentIds: scan.ids, subagentScanError: scan.error })
+          if (plan.error) throw new ApiError(500, plan.error)
           return writeJson(res, { ok: true, value: { dryRun: true, ...plan } })
         }
-        if (plan.targets.length === 0) {
-          return writeJson(res, { ok: true, value: { deleted: 0, nothingToDo: true, skipped: plan.skipped } })
-        }
-        const backupDir = resolveBackupDir(dshHome, plan.indexFile)
-        const value = await applyDelete(plan, backupDir, ctx)
+        const value = await runExclusive(async () => {
+          // Re-evaluate eligibility at apply time (an unarchive during the
+          // preview must not let the session be deleted).
+          assertMutationPreconditions(ctx)
+          const scan = await scanHostSubagents(ctx)
+          requireSubagentScan(scan, 'permanent deletion')
+          const plan = buildDeletePlan(dshHome, ids, { includeUnhidden, subagentIds: scan.ids, subagentScanError: scan.error })
+          if (plan.error) throw new ApiError(500, plan.error)
+          if (plan.targets.length === 0) {
+            return { deleted: 0, nothingToDo: true, skipped: plan.skipped }
+          }
+          const backupDir = resolveBackupDir(dshHome, plan.indexFile)
+          return await applyDelete(plan, backupDir, ctx)
+        })
         return writeJson(res, { ok: true, value })
       }
       return writeJson(res, { ok: false, error: { message: `unknown endpoint ${method} ${routePath}` } }, 404)
@@ -1152,7 +1333,7 @@ function buildRoute(ctx) {
       return writeError(res, err)
     }
   }
-  return { kind: 'prefix', path: '/session-consistency/api', handler }
+  return { kind: 'prefix', path: '/session-consistency/api', auth: 'required', handler }
 }
 
 export function apply(ctx) {

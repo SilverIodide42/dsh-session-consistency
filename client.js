@@ -68,6 +68,8 @@ window.__ModuleLoader__.load({
 			runPurge: "执行清理",
 			purging: "清理中…",
 			purgeDone: "已清理 {n} 个残留，释放 {size}，备份在 {dir}",
+			purgeDoneMany: "已清理 {n} 个残留，释放 {size}；分 {batches} 批备份，首份在 {dir}",
+			purgePartialFailed: "已清理 {n} 个残留，但后续批次失败：{msg}（已成功批次的备份在 {dir}）",
 			confirmPurge: "确认清理 {n} 个残留对象？会先备份，删除后需从备份恢复。",
 			error: "出错了",
 			total: "总计",
@@ -152,6 +154,24 @@ window.__ModuleLoader__.load({
 			aiPromptCopied: "已复制（粘贴给 AI 即可）",
 			aiPromptCopyFail: "复制失败，请手工全选复制",
 			aiPromptEmpty: "未发现需要 AI 介入的问题（全部 healthy）",
+			aiPromptNotGenerated: "点击「生成提示词」把上面的体检发现整理成可粘贴给 AI 的修复说明。",
+			back: "返回",
+			previewing: "预览中…",
+			batchNothingArchivable: "选中的会话里没有可归档的有数据会话（子代理/孤儿/无日志会话不会归档）。",
+			batchNothingRestorable: "选中的会话里没有可恢复的已归档会话。",
+			purgeNothingNow: "没有可清理的目标（可能在确认期间已消失），未创建新备份。",
+			purgeStaleSkipped: "（另有 {n} 个预览目标已不符合清理条件，已跳过）",
+			deleteNothingNow: "没有可删除的目标（可能在确认期间已消失或已被恢复），未创建新备份。",
+			purgeBreakOrphan: "孤儿",
+			retryPlan: "重试获取计划",
+			planLoadFailed: "清理计划加载失败：{msg}",
+			timeoutRead: "请求超时（{secs} 秒），请刷新后重试",
+			timeoutWrite: "写请求超时（{secs} 秒）——宿主可能仍在完成；请先刷新确认结果，再决定是否重试",
+			ariaTab: "标签页",
+			ariaVisibility: "可见性筛选",
+			ariaStatus: "状态筛选",
+			ariaSort: "排序方式",
+			tooManySelected: "已选 {n} 个，单次最多处理 1000 个，请分批操作。",
 		};
 		var en = {
 			meta: { title: "Session Manager", description: "Check consistency across the three DSH session stores (session dirs / projcache / index), then back up and purge tombstones, stale index entries and archived residue with no session dir." },
@@ -176,6 +196,8 @@ window.__ModuleLoader__.load({
 			runPurge: "Purge now",
 			purging: "Purging…",
 			purgeDone: "Purged {n} residue item(s), freed {size}; backup at {dir}",
+			purgeDoneMany: "Purged {n} residue item(s), freed {size}; backed up in {batches} batches, first at {dir}",
+			purgePartialFailed: "Purged {n} residue item(s), but a later batch failed: {msg} (backups of completed batches are under {dir})",
 			confirmPurge: "Purge {n} residue item(s)? A backup is taken first, but restoring afterwards is manual.",
 			error: "Error",
 			total: "total",
@@ -261,6 +283,24 @@ window.__ModuleLoader__.load({
 			aiPromptCopyFail: "Copy failed, select and copy manually",
 			aiPromptEmpty: "No issues need AI repair (all healthy)",
 			aiPromptBuild: "Below is the health-check report of this workspace. Follow the attached conventions to repair. First list a repair plan (with priorities) and wait for my confirmation before acting:",
+			aiPromptNotGenerated: "Click \"Generate prompt\" to turn the findings above into a paste-ready repair brief for an AI.",
+			back: "Back",
+			previewing: "Previewing…",
+			batchNothingArchivable: "None of the selected sessions can be archived (subagent/orphan/no-log sessions are excluded).",
+			batchNothingRestorable: "None of the selected sessions is archived with intact data.",
+			purgeNothingNow: "Nothing left to purge (targets may have disappeared while confirming); no new backup was created.",
+			purgeStaleSkipped: "({n} previewed target(s) no longer qualified and were skipped)",
+			deleteNothingNow: "Nothing left to delete (targets may have disappeared or been restored); no new backup was created.",
+			purgeBreakOrphan: "orphans",
+			retryPlan: "Retry plan",
+			planLoadFailed: "Could not load the purge plan: {msg}",
+			timeoutRead: "Request timed out after {secs}s; refresh and retry",
+			timeoutWrite: "Write request timed out after {secs}s — the host may still finish it; refresh and check the result before retrying",
+			ariaTab: "Tabs",
+			ariaVisibility: "Visibility filter",
+			ariaStatus: "Status filter",
+			ariaSort: "Sort order",
+			tooManySelected: "{n} selected — at most 1000 per operation; please split the selection.",
 		};
 
 		// ---------- scoped CSS（dsw 设计令牌；类名沿用 dsm-sm_* 前缀） ----------
@@ -319,19 +359,19 @@ window.__ModuleLoader__.load({
 			".dsm-sm_switchOn .dsm-sm_switchThumb{transform:translate(17px)}",
 			// 列表与行
 			".dsm-sm_list{border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1);border-radius:10px;min-width:0;margin:0;padding:0;list-style:none;overflow:hidden}",
-			".dsm-sm_listTight{max-height:360px;overflow:auto}",
-			".dsm-sm_row{border-bottom:1px solid var(--dsw-alias-border-l1);align-items:center;gap:8px;padding:8px 12px;font-size:13px;display:flex;min-width:0;transition:background-color .1s ease}",
+			".dsm-sm_listTight{max-height:360px;overflow-y:auto;overflow-x:hidden}",
+			".dsm-sm_row{border-bottom:1px solid var(--dsw-alias-border-l1);align-items:center;flex-wrap:wrap;gap:8px;padding:8px 12px;font-size:13px;display:flex;min-width:0;transition:background-color .1s ease}",
 			".dsm-sm_row:last-child{border-bottom:none}",
 			".dsm-sm_row:hover{background:var(--dsw-alias-interactive-bg-hover)}",
-			".dsm-sm_rowHead{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);font-size:12px;color:var(--dsw-alias-label-secondary);position:sticky;top:0;z-index:1}",
+			".dsm-sm_rowHead{flex-wrap:nowrap;background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);font-size:12px;color:var(--dsw-alias-label-secondary);position:sticky;top:0;z-index:1}",
 			".dsm-sm_rowHead:hover{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent)}",
-			".dsm-sm_rowMain{flex-direction:column;gap:2px;min-width:0;flex:1;display:flex}",
+			".dsm-sm_rowMain{flex-direction:column;gap:2px;min-width:0;flex:1 1 180px;display:flex}",
 			".dsm-sm_rowTitle{color:var(--dsw-alias-label-primary);text-overflow:ellipsis;white-space:nowrap;min-width:0;overflow:hidden;line-height:1.35}",
 			".dsm-sm_rowSub{color:var(--dsw-alias-label-tertiary);text-overflow:ellipsis;white-space:nowrap;font-size:11px;min-width:0;overflow:hidden;font-variant-numeric:tabular-nums}",
 			".dsm-sm_rowValues{flex-direction:column;flex:none;align-items:flex-end;gap:2px;display:flex}",
 			".dsm-sm_rowNum{color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:12.5px}",
 			".dsm-sm_rowNumSub{color:var(--dsw-alias-label-tertiary);font-variant-numeric:tabular-nums;font-size:11px;white-space:nowrap}",
-			".dsm-sm_rowActions{flex:none;display:flex;align-items:center;gap:4px}",
+			".dsm-sm_rowActions{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto}",
 			// 徽章
 			".dsm-sm_badge{border-radius:999px;padding:0 7px;font-size:11px;line-height:17px;white-space:nowrap;flex:none;border:1px solid transparent;font-weight:500}",
 			".dsm-sm_bActive{color:var(--dsw-alias-state-success-primary,#16a34a);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#16a34a) 9%,transparent)}",
@@ -436,12 +476,21 @@ window.__ModuleLoader__.load({
 					var secs = Math.round(ms / 1000);
 					// Aborting fetch only drops this browser connection: a synchronous
 					// backup+delete or a multi-item archive on the host keeps running.
-					throw new Error(body !== undefined
+					var timeout = new Error(body !== undefined
 						? "request timed out after " + secs + "s — a write request may still complete on the host; refresh and check the result before retrying"
 						: "request timed out after " + secs + "s");
+					timeout.code = "TIMEOUT"; timeout.seconds = secs; timeout.isWrite = body !== undefined;
+					throw timeout;
 				}
 				throw e;
 			}).finally(clear);
+		}
+		function apiErrorText(e, L) {
+			if (e && e.code === "TIMEOUT") {
+				var tpl = L(e.isWrite ? "timeoutWrite" : "timeoutRead");
+				if (tpl && tpl !== "timeoutWrite" && tpl !== "timeoutRead") return fill(tpl, { secs: e.seconds });
+			}
+			return String(e && e.message || e);
 		}
 
 		var STATUS_ORDER = ["active", "archived", "tombstone", "missing", "orphan", "subagent"];
@@ -455,6 +504,15 @@ window.__ModuleLoader__.load({
 		};
 		var STATUS_TONE = { ok: "dsm-sm_bActive", info: "dsm-sm_bMuted", warn: "dsm-sm_bWarn", error: "dsm-sm_bError" };
 		function isUnindexedStatus(status) { return status === "subagent" || status === "orphan"; }
+		function displayTitle(s) {
+			return s.title || (s.subagent && s.subagent.label) || s.id;
+		}
+		function emptyPlan() {
+			return { targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } };
+		}
+		function normalizePlan(p) {
+			return p && p.nothingToDo ? emptyPlan() : p;
+		}
 
 		/** 把体检报告整理成可直接粘贴给 AI 的修复提示词（零依赖、纯文本） */
 		function buildDoctorPrompt(r, L) {
@@ -495,6 +553,7 @@ window.__ModuleLoader__.load({
 		function Switch(props) {
 			return React.createElement("button", {
 				type: "button", role: "switch", "aria-checked": props.checked, disabled: props.disabled === true,
+				"aria-label": props.label || props["aria-label"] || undefined,
 				className: clsx("dsm-sm_switch", props.checked && "dsm-sm_switchOn"),
 				onClick: function () { if (props.disabled !== true) props.onChange(!props.checked); },
 			},
@@ -529,7 +588,7 @@ window.__ModuleLoader__.load({
 					setReport(r); setLoading(false);
 				}).catch(function (e) {
 					if (my !== seq.n) return;
-					setError(String(e && e.message || e)); setLoading(false);
+					setError(apiErrorText(e, L)); setLoading(false);
 				});
 			}, []);
 			React.useEffect(function () { load(); }, [load]);
@@ -542,19 +601,20 @@ window.__ModuleLoader__.load({
 				var text = prompt || buildDoctorPrompt(report, L);
 				if (!text.trim()) return;
 				if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-					navigator.clipboard.writeText(text).then(function () { setCopyMsg(L("aiPromptCopied")); })
-						.catch(function () { setCopyMsg(L("aiPromptCopyFail")); });
+					navigator.clipboard.writeText(text).then(function () { setCopyMsg({ ok: true, text: L("aiPromptCopied") }); })
+						.catch(function () { setCopyMsg({ ok: false, text: L("aiPromptCopyFail") }); });
 				} else {
-					setCopyMsg(L("aiPromptCopyFail"));
+					setCopyMsg({ ok: false, text: L("aiPromptCopyFail") });
 				}
 			};
 
 			if (loading) return React.createElement("div", { className: "dsm-sm_loading" }, L("checking"));
+			var doctorLibHint = error && /workspace-doctor|workspace root not found|not found under/i.test(error);
 			if (error) return React.createElement("div", null,
-				React.createElement("div", { className: "dsm-sm_errorBanner" }, L("error") + ": " + error),
+				React.createElement("div", { className: "dsm-sm_errorBanner", role: "alert" }, L("error") + ": " + error),
 				React.createElement("div", { className: "dsm-sm_toolbar" },
 					React.createElement(Button, { size: "sm", variant: "primary", onClick: load }, L("retry"))),
-				React.createElement("div", { className: "dsm-sm_foot" }, L("doctorUnavailable")));
+				doctorLibHint && React.createElement("div", { className: "dsm-sm_foot" }, L("doctorUnavailable")));
 
 			var tone = report.score >= 90 ? "dsm-sm_bActive" : report.score >= 75 ? "dsm-sm_bActive" : report.score >= 60 ? "dsm-sm_bWarn" : "dsm-sm_bError";
 			var dupes = report.dupes || { groups: [], groupCount: 0, wastedTotal: 0 };
@@ -614,18 +674,37 @@ window.__ModuleLoader__.load({
 							React.createElement(Button, { size: "sm", variant: "ghost", onClick: generatePrompt }, L("aiPromptGen")),
 							prompt && React.createElement(Button, { size: "sm", variant: "primary", onClick: copyPrompt }, L("aiPromptCopy")))),
 					React.createElement("div", { className: "dsm-sm_foot" }, L("aiPromptHint")),
-					copyMsg && React.createElement("div", { className: "dsm-sm_okBanner" }, copyMsg),
+					copyMsg && React.createElement("div", {
+						className: copyMsg.ok ? "dsm-sm_okBanner" : "dsm-sm_errorBanner",
+						role: copyMsg.ok ? "status" : "alert",
+					}, copyMsg.text),
 					prompt
 						? React.createElement("textarea", {
 							readOnly: true, value: prompt, rows: 12, className: "dsm-sm_promptText",
 						})
-						: React.createElement("div", { className: "dsm-sm_empty" }, L("aiPromptEmpty"))));
+						: React.createElement("div", { className: "dsm-sm_empty" },
+							(Array.isArray(report.findings) && report.findings.some(function (f) { return f && f.level && f.level !== "ok"; }))
+								? L("aiPromptNotGenerated")
+								: L("aiPromptEmpty"))));
 		}
 
 		function SessionConsistencyPanel(props) {
-			var t = props && props.t ? props.t : function (k) { return k; };
+			var t = props && typeof props.t === "function" ? props.t : function (k) { return k; };
+			var hostT = props && typeof props.t === "function" ? props.t : null;
 			var locale = (typeof navigator !== "undefined" && navigator.language || "zh").startsWith("zh") ? zh : en;
 			var L = function (k) {
+				// The host locale is authoritative when present (the slot injects t).
+				// navigator.language is only a fallback for standalone/mock rendering.
+				if (hostT) {
+					var hv = hostT(k);
+					// DSH's bound t() returns the key itself for missing entries, but
+					// some valid English strings equal their key (e.g. "total",
+					// "hidden"). Trust any non-empty string from a real host t; both
+					// registered dictionaries are complete, so this cannot drop a
+					// translation in favour of navigator.language half-way through.
+					if (typeof hv === "string" && hv !== "") return hv;
+					if (hv && typeof hv === "object" && hv.title) return hv.title;
+				}
 				var v = locale[k];
 				if (v == null) return t(k);
 				return typeof v === "string" ? v : (v.title || k);
@@ -638,8 +717,12 @@ window.__ModuleLoader__.load({
 			var errorPair = React.useState(null);
 			var reportPair = React.useState(null);
 			var planPair = React.useState(null);
+			var planLoadingPair = React.useState(false);
+			var planErrorPair = React.useState(null);
 			var busyPair = React.useState(false);
 			var messagePair = React.useState(null);
+			var msgSeqPair = React.useState(function () { return { n: 0 }; });
+			var msgSeq = msgSeqPair[0];
 			var filterPair = React.useState("all");
 			var orphansPair = React.useState(false);
 			var tabPair = React.useState("sessions");
@@ -661,8 +744,14 @@ window.__ModuleLoader__.load({
 			var error = errorPair[0], setError = errorPair[1];
 			var report = reportPair[0], setReport = reportPair[1];
 			var plan = planPair[0], setPlan = planPair[1];
+			var planLoading = planLoadingPair[0], setPlanLoading = planLoadingPair[1];
+			var planError = planErrorPair[0], setPlanError = planErrorPair[1];
 			var busy = busyPair[0], setBusy = busyPair[1];
 			var message = messagePair[0], setMessage = messagePair[1];
+			// Each notification gets a fresh object/id, so repeating the same text
+			// (e.g. copying two IDs) restarts the 4.5s timer instead of inheriting
+			// the previous timer's remaining lifetime.
+			var notify = function (text) { msgSeq.n += 1; setMessage({ text: String(text), id: msgSeq.n }); };
 			var filter = filterPair[0], setFilter = filterPair[1];
 			var includeOrphans = orphansPair[0], setIncludeOrphans = orphansPair[1];
 			var tab = tabPair[0], setTab = tabPair[1];
@@ -677,28 +766,43 @@ window.__ModuleLoader__.load({
 				var my = ++seq.refresh;
 				var myPlan = ++seq.plan; // a later plan request (e.g. toggling orphans) supersedes this one
 				var withOrphans = orphansRef.current === true;
+				setPlanLoading(true); setPlanError(null);
 				// POST /purge without apply is the dry-run plan; unlike GET /plan it honours orphans.
-				Promise.all([api("status"), api("purge", { orphans: withOrphans })]).then(function (vals) {
+				// Keep status and plan independent: a plan failure must not discard a fresh
+				// session list, and a stale plan must never stay executable after a failure.
+				var statusReq = api("status").then(function (rep) {
 					if (my !== seq.refresh) return; // stale response
-					setReport(vals[0]);
-					if (myPlan === seq.plan) {
-						var p = vals[1];
-						setPlan(p && p.nothingToDo ? { targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } } : p);
+					setReport(rep);
+					if (rep && rep.summary && rep.summary.orphan === 0 && orphansRef.current) {
+						orphansRef.current = false; setIncludeOrphans(false);
 					}
-					setLoading(false); setRefreshing(false);
 					setSel(function (prev) {
 						var live = {};
-						for (var i = 0; i < vals[0].sessions.length; i++) live[vals[0].sessions[i].id] = true;
+						for (var i = 0; i < rep.sessions.length; i++) live[rep.sessions[i].id] = rep.sessions[i].status;
 						var next = {}; var changed = false;
 						for (var k in prev) {
-							if (prev[k] && live[k]) next[k] = true;
+							if (prev[k] && live[k] !== undefined && !isUnindexedStatus(live[k])) next[k] = true;
 							else if (prev[k]) changed = true;
 						}
 						return changed ? next : prev;
 					});
+					setLoading(false);
 				}).catch(function (e) {
 					if (my !== seq.refresh) return;
-					setError(String(e && e.message || e)); setLoading(false); setRefreshing(false);
+					setError(apiErrorText(e, L)); setLoading(false);
+				});
+				var planReq = api("purge", { orphans: withOrphans }).then(function (p) {
+					if (myPlan !== seq.plan) return;
+					setPlan(normalizePlan(p)); setPlanError(null);
+				}).catch(function (e) {
+					if (myPlan !== seq.plan) return;
+					setPlan(null); setPlanError(apiErrorText(e, L));
+				}).finally(function () {
+					if (myPlan === seq.plan) setPlanLoading(false);
+				});
+				Promise.allSettled([statusReq, planReq]).then(function () {
+					if (my !== seq.refresh) return;
+					setLoading(false); setRefreshing(false);
 				});
 			}, []);
 
@@ -728,26 +832,69 @@ window.__ModuleLoader__.load({
 
 			var refreshPlan = React.useCallback(function (orphans) {
 				var my = ++seq.plan;
+				setPlanLoading(true); setPlanError(null);
 				api("purge", { orphans: !!orphans }).then(function (p) {
 					if (my !== seq.plan) return;
-					if (p && p.nothingToDo) setPlan({ targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } });
-					else setPlan(p);
+					setPlan(normalizePlan(p));
 				}).catch(function (e) {
 					if (my !== seq.plan) return;
-					setError(String(e && e.message || e));
+					setPlan(null);
+					setPlanError(apiErrorText(e, L));
+				}).finally(function () {
+					if (my === seq.plan) setPlanLoading(false);
 				});
 			}, []);
 
 			var runPurge = function () {
-				if (anyMutationBusy) return;
-				var n = plan && plan.totals ? plan.totals.sessions : 0;
+				if (anyMutationBusy || planLoading || !plan) return;
+				// Bind the confirmation to the concrete previewed target ids. The host
+				// intersects them with a fresh plan at apply time, so residue created
+				// after this preview can never be swept up by the same confirmation.
+				var targetIds = (plan.targets || []).map(function (t) { return t.id; });
+				if (targetIds.length === 0) return;
+				var n = targetIds.length;
 				if (typeof window !== "undefined" && window.confirm && !window.confirm(fill(L("confirmPurge"), { n: n }))) return;
+				// Apply in bounded batches so a plan with thousands of residue ids
+				// never hits the request-body limit. Each batch still carries only
+				// concrete previewed ids and is intersected with a fresh host plan.
+				var chunks = [];
+				for (var ci = 0; ci < targetIds.length; ci += 1000) chunks.push(targetIds.slice(ci, ci + 1000));
+				var totals = { purged: 0, diskBytes: 0, skippedPreview: 0, backups: [] };
+				var runChunk = function (index) {
+					if (index >= chunks.length) return Promise.resolve();
+					return api("purge", { apply: true, orphans: includeOrphans, ids: chunks[index] }).then(function (result) {
+						if (result) {
+							if (result.purged > 0) {
+								totals.purged += result.purged;
+								totals.diskBytes += result.diskBytes || 0;
+								if (result.backupDir) totals.backups.push(result.backupDir);
+							}
+							if (result.skippedPreview > 0) totals.skippedPreview += result.skippedPreview;
+						}
+						return runChunk(index + 1);
+					});
+				};
 				setBusy(true); setMessage(null); setError(null);
-				api("purge", { apply: true, orphans: includeOrphans }).then(function (result) {
-					setMessage(fill(L("purgeDone"), { n: result.purged, size: fmtBytes(result.diskBytes || 0), dir: result.backupDir || "backup/" }));
+				runChunk(0).then(function () {
+					if (totals.purged > 0) {
+						var tpl = totals.backups.length > 1 ? L("purgeDoneMany") : L("purgeDone");
+						var msg = fill(tpl, { n: totals.purged, size: fmtBytes(totals.diskBytes), batches: totals.backups.length, dir: totals.backups[0] || "backup/" });
+						if (totals.skippedPreview > 0) msg += " " + fill(L("purgeStaleSkipped"), { n: totals.skippedPreview });
+						notify(msg);
+					} else {
+						notify(L("purgeNothingNow"));
+					}
+					// The orphan opt-in is per-operation; do not leave it armed for future runs.
+					orphansRef.current = false; setIncludeOrphans(false);
 					refresh(true);
 				}).catch(function (e) {
-					setError(String(e && e.message || e));
+					if (totals.purged > 0) {
+						setError(fill(L("purgePartialFailed"), { n: totals.purged, msg: apiErrorText(e, L), dir: totals.backups[0] || "backup/" }));
+						orphansRef.current = false; setIncludeOrphans(false);
+						refresh(true);
+					} else {
+						setError(apiErrorText(e, L));
+					}
 				}).finally(function () { setBusy(false); });
 			};
 
@@ -769,18 +916,18 @@ window.__ModuleLoader__.load({
 						if (okCount === 0 && failures.length) {
 							setError(String(failures[0].error || "archive failed"));
 						} else {
-							setMessage(fill(L("archiveDone"), { op: hide ? L("archive") : L("unarchive"), n: okCount }));
+							notify(fill(L("archiveDone"), { op: hide ? L("archive") : L("unarchive"), n: okCount }));
 							if (failures.length) {
 								setError(fill(L("archivePartial"), { ok: okCount, fail: failures.length }) + ": " + String(failures[0].error || ""));
 							}
 						}
 						refresh(true);
 					}).catch(function (e) {
-						setError(String(e && e.message || e));
+						setError(apiErrorText(e, L));
 					}).finally(function () { setArchBusy(null); });
 				};
 				if (hide && typeof window !== "undefined" && window.confirm) {
-					var title = s.title || (s.subagent && s.subagent.label) || s.id;
+					var title = displayTitle(s);
 					if (!window.confirm(fill(L("archiveActiveConfirm"), { title: title }))) return;
 				}
 				doIt();
@@ -791,6 +938,8 @@ window.__ModuleLoader__.load({
 			var sel = selPair[0], setSel = selPair[1];
 			var delBusyPair = React.useState(false);
 			var delBusy = delBusyPair[0], setDelBusy = delBusyPair[1];
+			var delApplyingPair = React.useState(false);
+			var delApplying = delApplyingPair[0], setDelApplying = delApplyingPair[1];
 			var selIds = Object.keys(sel).filter(function (k) { return sel[k]; });
 			var toggleSel = function (id) {
 				if (anyMutationBusy) return;
@@ -800,7 +949,7 @@ window.__ModuleLoader__.load({
 			var copyId = function (id) {
 				var text = String(id);
 				if (typeof navigator !== "undefined" && navigator.clipboard && navigator.clipboard.writeText) {
-					navigator.clipboard.writeText(text).then(function () { setMessage(L("copyIdDone")); })
+					navigator.clipboard.writeText(text).then(function () { notify(L("copyIdDone")); })
 						.catch(function () { setError(L("copyFail")); });
 				} else {
 					setError(L("copyFail"));
@@ -809,7 +958,8 @@ window.__ModuleLoader__.load({
 			var runDelete = function () {
 				if (anyMutationBusy) return;
 				if (selIds.length === 0) { setError(L("deleteNothing")); return; }
-				setDelBusy(true); setMessage(null); setError(null);
+				if (selIds.length > 1000) { setError(fill(L("tooManySelected"), { n: selIds.length })); return; }
+				setDelBusy(true); setDelApplying(false); setMessage(null); setError(null);
 				// 先 dry-run 拿到真正可删的数量与跳过原因，再让用户确认——否则“选了 5 个、删了 0 个”
 				// 只能事后看到，而且确认框里的数字是假的。
 				var requested = selIds.slice(); // snapshot: UI is locked while busy, and apply only uses the previewed ids
@@ -827,13 +977,19 @@ window.__ModuleLoader__.load({
 					// Only ids shown in the dry-run preview are sent to apply. If a previewed
 					// archived session was unarchived meanwhile the server skips it; a session
 					// that was skipped in the preview can never be added to this deletion.
+					setDelApplying(true);
 					return api("delete", { ids: targetIds, apply: true }).then(function (r) {
-						setMessage(fill(L("deleteDone"), { n: r.deleted || 0, size: fmtBytes(r.diskBytes || 0), dir: r.backupDir || "backup/" }));
-						setSel({});
+						if (r && r.deleted > 0) {
+							notify(fill(L("deleteDone"), { n: r.deleted, size: fmtBytes(r.diskBytes || 0), dir: r.backupDir || "backup/" }));
+							setSel({});
+						} else {
+							// No backup was created for a nothing-to-do result; never claim one.
+							notify(L("deleteNothingNow"));
+						}
 						refresh(true);
 					});
-				}).catch(function (e) { setError(String(e && e.message || e)); })
-					.finally(function () { setDelBusy(false); });
+				}).catch(function (e) { setError(apiErrorText(e, L)); })
+					.finally(function () { setDelBusy(false); setDelApplying(false); });
 			};
 
 			// 批量归档/恢复（对当前勾选集）
@@ -845,31 +1001,42 @@ window.__ModuleLoader__.load({
 			var batchSetArchived = function (hide) {
 				if (anyMutationBusy) return;
 				if (selIds.length === 0) return;
-				if (hide && typeof window !== "undefined" && window.confirm && !window.confirm(fill(L("batchArchiveConfirm"), { n: selIds.length }))) return;
+				// Batch actions must apply the same eligibility rules as the row
+				// buttons: subagent/orphan/no-log rows never enter archive/restore.
+				var eligible = selIds.filter(function (id) {
+					var s = sessionById[id];
+					if (!s || !s.onDisk || isUnindexedStatus(s.status)) return false;
+					return hide ? !s.hidden : s.hidden === true;
+				});
+				if (eligible.length === 0) {
+					setError(L(hide ? "batchNothingArchivable" : "batchNothingRestorable"));
+					return;
+				}
+				if (eligible.length > 1000) { setError(fill(L("tooManySelected"), { n: eligible.length })); return; }
+				if (hide && typeof window !== "undefined" && window.confirm && !window.confirm(fill(L("batchArchiveConfirm"), { n: eligible.length }))) return;
 				setBatchBusy(true); setMessage(null); setError(null);
-				api("archive", { ids: selIds, hide: hide }).then(function (r) {
+				api("archive", { ids: eligible, hide: hide }).then(function (r) {
 					var results = r.results || [];
 					var okCount = results.filter(function (x) { return x.ok; }).length;
 					var failures = results.filter(function (x) { return !x.ok; });
 					if (okCount === 0 && failures.length) {
 						setError(String(failures[0].error || "archive failed"));
 					} else {
-						setMessage(fill(L("archiveDone"), { op: hide ? L("archive") : L("unarchive"), n: okCount }));
+						notify(fill(L("archiveDone"), { op: hide ? L("archive") : L("unarchive"), n: okCount }));
 						if (failures.length) {
 							setError(fill(L("archivePartial"), { ok: okCount, fail: failures.length }) + ": " + String(failures[0].error || ""));
 						}
 					}
 					refresh(true);
-				}).catch(function (e) { setError(String(e && e.message || e)); })
+				}).catch(function (e) { setError(apiErrorText(e, L)); })
 					.finally(function () { setBatchBusy(false); });
 			};
 			var toggleAllShown = function () {
 				if (anyMutationBusy) return;
 				var next = {}; for (var k in sel) next[k] = sel[k];
-				// 列表只渲染前 200 行；全选也只选看得见的这 200 个，避免把
-				// 不可见会话悄悄塞进批量请求（后端上限 200）。
-				// Subagent/orphan rows are read-only here: they are not workspace members.
-				var visible = shown.slice(0, 200).filter(function (s) { return !isUnindexedStatus(s.status); });
+				// All filtered rows are rendered now. Subagent/orphan rows stay
+				// read-only: they are not workspace members.
+				var visible = shown.filter(function (s) { return !isUnindexedStatus(s.status); });
 				var allChecked = visible.length > 0 && visible.every(function (s) { return next[s.id]; });
 				for (const s of visible) next[s.id] = !allChecked;
 				setSel(next);
@@ -877,6 +1044,8 @@ window.__ModuleLoader__.load({
 
 			var summary = report && report.summary;
 			var sessions = (report && report.sessions) || [];
+			var sessionById = {};
+			for (var si = 0; si < sessions.length; si++) sessionById[sessions[si].id] = sessions[si];
 			// 三维过滤：status × visibility × 文本搜索（标题/ID）+ 排序
 			var visPair = React.useState("all");
 			var vis = visPair[0], setVis = visPair[1];
@@ -890,7 +1059,7 @@ window.__ModuleLoader__.load({
 				if (vis === "visible" && s.hidden) return false;
 				if (vis === "hidden" && !s.hidden) return false;
 				if (q) {
-					var hay = (String(s.title || "") + " " + String((s.subagent && s.subagent.label) || "") + " " + s.id + " " + (s.workspaceTitles || []).join(" ")).toLowerCase();
+					var hay = (String(displayTitle(s)) + " " + String(s.id) + " " + (s.workspaceTitles || []).join(" ")).toLowerCase();
 					if (!hay.includes(q)) return false;
 				}
 				return true;
@@ -898,7 +1067,7 @@ window.__ModuleLoader__.load({
 			// 排序（稳定）：时间倒序 / 标题 / 体积
 			if (sortBy === "title") {
 				shown = shown.slice().sort(function (a, b) {
-					return String(a.title || a.id).localeCompare(String(b.title || b.id), "zh");
+					return String(displayTitle(a)).localeCompare(String(displayTitle(b)), "zh");
 				});
 			} else if (sortBy === "size") {
 				shown = shown.slice().sort(function (a, b) { return (b.diskSize || 0) - (a.diskSize || 0); });
@@ -917,7 +1086,7 @@ window.__ModuleLoader__.load({
 			// 标签切换（会话 / 体检）——官方 segmented control 形状
 			var TABS = [["sessions", L("tabSessions")], ["doctor", L("tabDoctor")]];
 			var toolbar = React.createElement("div", { className: "dsm-sm_toolbar" },
-				React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": "tab" },
+				React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": L("ariaTab") },
 					TABS.map(function (pair) {
 						return React.createElement(Button, {
 							key: pair[0], size: "sm", variant: "ghost",
@@ -935,11 +1104,19 @@ window.__ModuleLoader__.load({
 			var tabBody;
 			if (tab === "doctor") {
 				tabBody = React.createElement(DoctorTab, { L: L });
+			} else if (!report && error) {
+				// Initial load failed: do not render the "no sessions" empty state as
+				// if the workspace were empty. Show the real error and a retry action.
+				tabBody = React.createElement("div", { className: "dsm-sm_section" },
+					React.createElement("div", { className: "dsm-sm_errorBanner", role: "alert" }, L("error") + ": " + error),
+					React.createElement("div", { className: "dsm-sm_toolbar" },
+						React.createElement(Button, { size: "sm", variant: "primary", onClick: function () { refresh(); } }, L("retry"))));
 			} else {
 				// ===== 会话标签页 =====
 				var hasVisible = shown.length > 0;
-				var selectableShown = shown.slice(0, 200).filter(function (s) { return !isUnindexedStatus(s.status); });
+				var selectableShown = shown.filter(function (s) { return !isUnindexedStatus(s.status); });
 				var allShownChecked = selectableShown.length > 0 && selectableShown.every(function (s) { return !!sel[s.id]; });
+				var someShownChecked = selectableShown.some(function (s) { return !!sel[s.id]; });
 
 				// 统计条：总数 + 五种状态（用色点 + 数字，替代 6 张大卡）
 				var statDot = { active: "dsm-sm_dotActive", archived: "dsm-sm_dotWarn", tombstone: "dsm-sm_dotMuted", missing: "dsm-sm_dotWarn", orphan: "dsm-sm_dotMuted", subagent: "dsm-sm_dotMuted" };
@@ -970,22 +1147,29 @@ window.__ModuleLoader__.load({
 					if (purgeBd.archived) bdParts.push(L("purgeBreakArchived") + " " + purgeBd.archived);
 					if (purgeBd.tombstone) bdParts.push(L("purgeBreakTombstone") + " " + purgeBd.tombstone);
 					if (purgeBd.missing) bdParts.push(L("purgeBreakMissing") + " " + purgeBd.missing);
+					if (purgeBd.orphan) bdParts.push(L("purgeBreakOrphan") + " " + purgeBd.orphan);
 					purgeBdText = bdParts.join(" · ");
 				}
 				var orphanCount = summary ? summary.orphan : 0;
 				var hasPurgeTargets = !!(plan && plan.targets && plan.targets.length);
 				var purgeTargets = (plan && plan.targets) || [];
 				// 只有孤儿、没有墓碑/陈旧索引时，也要能把「连同孤儿」开关露出来
-				var showPurgeGroup = hasPurgeTargets || orphanCount > 0;
-				var purgeCard = plan && React.createElement("section", { className: "dsm-sm_section" },
+				var showPurgeGroup = hasPurgeTargets || orphanCount > 0 || includeOrphans;
+				var showPurgeCard = !!(plan || planLoading || planError || orphanCount > 0 || includeOrphans);
+				var purgeLoadingRow = planLoading && React.createElement("div", { className: "dsm-sm_prefRow" },
+					React.createElement("span", { className: "dsm-sm_foot", role: "status" }, L("checking")));
+				var purgeErrorRow = planError && React.createElement("div", { className: "dsm-sm_prefRow" },
+					React.createElement("span", { className: clsx("dsm-sm_foot", "dsm-sm_footWarn"), role: "alert" }, fill(L("planLoadFailed"), { msg: planError })),
+					React.createElement(Button, { size: "sm", variant: "ghost", onClick: function () { refreshPlan(orphansRef.current === true); } }, L("retryPlan")));
+				var purgeCard = showPurgeCard && React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" },
 						React.createElement("h3", { className: "dsm-sm_sectionTitle" },
 							L("purgeTitle"),
-							plan.totals && plan.totals.sessions ? React.createElement("span", { className: "dsm-sm_sectionCount" }, String(plan.totals.sessions)) : null),
-						hasPurgeTargets && React.createElement("div", { className: "dsm-sm_toolbar" },
+							plan && plan.totals && plan.totals.sessions ? React.createElement("span", { className: "dsm-sm_sectionCount" }, String(plan.totals.sessions)) : null),
+						hasPurgeTargets && !planLoading && React.createElement("div", { className: "dsm-sm_toolbar" },
 							React.createElement(Button, { size: "sm", variant: "ghost", onClick: function () { setShowTargets(!showTargets); } },
 								showTargets ? L("purgePreviewHide") : L("purgePreviewShow")))),
-					!showPurgeGroup
+					(!showPurgeGroup && plan && !planLoading && !planError)
 						? React.createElement("div", { className: "dsm-sm_empty" }, L("purgeEmpty"))
 						: React.createElement("div", { className: "dsm-sm_prefGroup" },
 							hasPurgeTargets && React.createElement("div", { className: "dsm-sm_prefRow" },
@@ -993,11 +1177,12 @@ window.__ModuleLoader__.load({
 									React.createElement("div", null, L("purgeTargets") + " " + String(plan.totals ? plan.totals.sessions : 0)),
 									purgeBdText && React.createElement("div", { className: "dsm-sm_foot" }, purgeBdText),
 									React.createElement("div", { className: "dsm-sm_foot" }, L("reclaimed") + " " + fmtBytes(plan.totals ? plan.totals.diskBytes : 0))),
-								React.createElement(Button, { size: "sm", variant: "primary", disabled: anyMutationBusy, onClick: runPurge },
+								React.createElement(Button, { size: "sm", variant: "primary", disabled: anyMutationBusy || planLoading || !!planError, onClick: runPurge },
 									busy ? L("purging") : L("runPurge"))),
 							orphanCount > 0 && React.createElement("div", { className: "dsm-sm_prefRow" },
 								React.createElement(Switch, {
-									checked: includeOrphans, disabled: anyMutationBusy,
+									checked: includeOrphans, disabled: anyMutationBusy || planLoading, label: L("purgeOrphans"),
+									"aria-label": L("purgeOrphans"),
 									onChange: function (v) {
 										orphansRef.current = v === true;
 										setIncludeOrphans(v === true);
@@ -1008,10 +1193,12 @@ window.__ModuleLoader__.load({
 								React.createElement("span", { className: "dsm-sm_prefGrow" }, L("purgeOrphans"))),
 							orphanCount > 0 && !includeOrphans && React.createElement("div", { className: "dsm-sm_prefRow" },
 								React.createElement("span", { className: clsx("dsm-sm_foot", "dsm-sm_footWarn") }, fill(L("purgeOrphanHint"), { n: orphanCount }))),
+							purgeLoadingRow,
+							purgeErrorRow,
 							React.createElement("div", { className: "dsm-sm_prefRow" },
 								React.createElement("span", { className: "dsm-sm_foot" }, L("purgePlanHint")))),
 					// 目标预览：清理会永久删除文件，先让用户看到具体是哪几个会话
-					showTargets && purgeTargets.length > 0 && React.createElement("div", { className: clsx("dsm-sm_list", "dsm-sm_listTight") },
+					showTargets && !planLoading && purgeTargets.length > 0 && React.createElement("div", { className: clsx("dsm-sm_list", "dsm-sm_listTight") },
 						purgeTargets.slice(0, 20).map(function (t) {
 							// Older hosts (0.1.2) do not send hasLog; fall back to diskSize.
 							var hasLog = t.hasLog === undefined ? t.diskSize != null : t.hasLog === true;
@@ -1027,6 +1214,14 @@ window.__ModuleLoader__.load({
 						purgeTargets.length > 20 && React.createElement("div", { className: clsx("dsm-sm_row", "dsm-sm_foot") },
 							fill(L("purgePreviewMore"), { n: purgeTargets.length - 20 }))));
 
+				var archivableSelCount = selIds.filter(function (id) {
+					var s = sessionById[id];
+					return !!(s && s.onDisk && !isUnindexedStatus(s.status) && !s.hidden);
+				}).length;
+				var restorableSelCount = selIds.filter(function (id) {
+					var s = sessionById[id];
+					return !!(s && s.onDisk && !isUnindexedStatus(s.status) && s.hidden === true);
+				}).length;
 				// 会话列表（统一列表：三维过滤 + 内联归档/删除；隐藏会话直接在这里勾选删除，不再单列一份）
 				var listSection = React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" },
@@ -1037,7 +1232,7 @@ window.__ModuleLoader__.load({
 							React.createElement(Button, { size: "sm", variant: "ghost", onClick: refresh }, L("refresh")))),
 					// 过滤器行：可见性 + 状态 + 搜索
 					React.createElement("div", { className: "dsm-sm_toolbar" },
-						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": "visibility" },
+						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": L("ariaVisibility") },
 							[["all", L("filterAll")], ["visible", L("filterVisible")], ["hidden", L("hidden")]].map(function (pair) {
 								return React.createElement(Button, {
 									key: pair[0], size: "sm", variant: "ghost",
@@ -1046,7 +1241,7 @@ window.__ModuleLoader__.load({
 									onClick: function () { setVis(pair[0]); },
 								}, pair[1] + (pair[0] === "hidden" && hiddenCount ? " (" + hiddenCount + ")" : ""));
 							})),
-						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": "status" },
+						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": L("ariaStatus") },
 							["all"].concat(STATUS_ORDER).map(function (k) {
 								return React.createElement(Button, {
 									key: k, size: "sm", variant: "ghost",
@@ -1060,6 +1255,7 @@ window.__ModuleLoader__.load({
 							id: "dsm-sm-search",
 							className: "dsm-sm_search",
 							placeholder: L("searchHint"),
+							"aria-label": L("search"),
 							value: query,
 							onChange: function (e) { setQuery((e && e.target && e.target.value) || ""); },
 							onKeyDown: function (e) {
@@ -1067,7 +1263,7 @@ window.__ModuleLoader__.load({
 							},
 						}),
 						// 排序切换
-						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": "sort" },
+						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": L("ariaSort") },
 							[["time", L("sortTime")], ["title", L("sortTitle")], ["size", L("sortSize")]].map(function (pair) {
 								return React.createElement(Button, {
 									key: pair[0], size: "sm", variant: "ghost",
@@ -1085,12 +1281,12 @@ window.__ModuleLoader__.load({
 						React.createElement("span", { className: "dsm-sm_foot" }, fill(L("selected"), { n: selIds.length })),
 						selHiddenByFilter > 0 && React.createElement("span", { className: clsx("dsm-sm_foot", "dsm-sm_footWarn") },
 							"（" + fill(L("selHiddenByFilter"), { n: selHiddenByFilter }) + "）"),
-						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { batchSetArchived(true); } },
+						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy || archivableSelCount === 0, onClick: function () { batchSetArchived(true); } },
 							batchBusy ? L("archiving") : L("batchArchive")),
-						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { batchSetArchived(false); } },
+						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy || restorableSelCount === 0, onClick: function () { batchSetArchived(false); } },
 							L("batchUnarchive")),
 						React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm_danger", disabled: anyMutationBusy, onClick: runDelete },
-							delBusy ? L("deleting") : L("batchDelete")),
+							delBusy ? (delApplying ? L("deleting") : L("previewing")) : L("batchDelete")),
 						React.createElement("div", { className: "dsm-sm_toolbarSpacer" }),
 						React.createElement(Button, { size: "sm", variant: "ghost", disabled: anyMutationBusy, onClick: function () { setSel({}); } }, L("clearSelection"))),
 					// 列表（空态区分：无会话 vs 筛选无结果；后者给出清空入口）
@@ -1109,17 +1305,19 @@ window.__ModuleLoader__.load({
 								React.createElement("input", {
 									type: "checkbox", className: "dsm-sm_check",
 									checked: allShownChecked,
+									"aria-checked": someShownChecked && !allShownChecked ? "mixed" : (allShownChecked ? "true" : "false"),
+									ref: function (el) { if (el) el.indeterminate = someShownChecked && !allShownChecked; },
 									disabled: anyMutationBusy || selectableShown.length === 0,
 									"aria-label": L("selectAllShown"),
 									onChange: toggleAllShown,
 								}),
 								React.createElement("span", { className: "dsm-sm_prefGrow" }, L("selectAllShown")),
 								React.createElement("span", { className: "dsm-sm_rowNum" }, fmtInt(shown.length))),
-							shown.slice(0, 200).map(function (s) {
+							shown.map(function (s) {
 								var isBusy = archBusy === s.id;
 								var noData = !s.onDisk;
 								var unindexed = isUnindexedStatus(s.status);
-								var shownTitle = s.title || (s.subagent && s.subagent.label) || s.id;
+								var shownTitle = displayTitle(s);
 								return React.createElement("div", { key: s.id, className: "dsm-sm_row" },
 									React.createElement("input", {
 										type: "checkbox", className: "dsm-sm_check",
@@ -1141,25 +1339,26 @@ window.__ModuleLoader__.load({
 										React.createElement(Button, {
 											size: "sm", variant: "ghost",
 											title: L("copyId"),
+											"aria-label": L("copyId") + " " + shownTitle,
 											onClick: function () { copyId(s.id); },
 										}, L("copyId")),
 										React.createElement(Button, {
 											size: "sm", variant: "ghost",
 											disabled: noData || unindexed || anyMutationBusy,
 											title: noData ? L("noArchiveData") : unindexed ? L("unindexedNotArchivable") : undefined,
+											"aria-label": (s.hidden ? L("unarchive") : L("archive")) + " " + shownTitle,
 											onClick: function () { setArchived(s); },
 										}, isBusy ? L("archiving") : (s.hidden ? L("unarchive") : L("archive")))));
-							}),
-							shown.length > 200 && React.createElement("div", { className: clsx("dsm-sm_row", "dsm-sm_foot") }, "… " + String(shown.length - 200))),
+							})),
 					// 底部提示
 					React.createElement("div", { className: "dsm-sm_foot" }, L("activeHint")),
 					React.createElement("div", { className: "dsm-sm_foot" }, L("deleteHint")));
 
 				tabBody = React.createElement("div", { className: "dsm-sm_section" },
 					message && React.createElement("div", { className: "dsm-sm_bannerRow" },
-						React.createElement("div", { className: "dsm-sm_okBanner" }, message)),
+						React.createElement("div", { className: "dsm-sm_okBanner", role: "status" }, message.text)),
 					error && React.createElement("div", { className: "dsm-sm_bannerRow" },
-						React.createElement("div", { className: "dsm-sm_errorBanner" }, L("error") + ": " + error),
+						React.createElement("div", { className: "dsm-sm_errorBanner", role: "alert" }, L("error") + ": " + error),
 						React.createElement("button", { type: "button", className: "dsm-sm_bannerClose", title: L("dismiss"), "aria-label": L("dismiss"), onClick: function () { setError(null); } }, "×")),
 					statsBar,
 					archivedNote,
@@ -1198,7 +1397,7 @@ window.__ModuleLoader__.load({
 
 			var t = ctx.locale && typeof ctx.locale.bind === "function"
 				? ctx.locale.bind(LOCALE_NS)
-				: function (k) { return k; };
+				: null;
 
 			var previousPanelId = null;
 			var lastPanelId = ctx.layout && ctx.layout.panelInfo ? ctx.layout.panelInfo.getSnapshot().activePanelId : null;
@@ -1227,7 +1426,8 @@ window.__ModuleLoader__.load({
 					key: BUNDLE_NAME,
 					locale: LOCALE_NS,
 				}, function Section(props) {
-					return React.createElement(SessionConsistencyPanel, props);
+					var hostT = props && typeof props.t === "function" ? props.t : t;
+					return React.createElement(SessionConsistencyPanel, Object.assign({}, props, hostT ? { t: hostT } : {}));
 				});
 			});
 
@@ -1240,11 +1440,14 @@ window.__ModuleLoader__.load({
 					inject: function () { return { goBack: goBack }; },
 				}, function PanelPage(props) {
 					var goBackFn = props && props.goBack;
+					var hostT = props && typeof props.t === "function" ? props.t : t;
+					var backText = hostT ? hostT("back") : null;
+					if (!backText || backText === "back") backText = localeBackLabel();
 					return React.createElement("div", { className: "dsm-sm-scrollPage" },
 						React.createElement("div", { className: "dsm-sm-scrollInner" },
 							typeof goBackFn === "function" && React.createElement("div", { className: "dsm-sm-backRow" },
-								React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm-back", onClick: goBackFn }, "‹ " + (localeBackLabel()))),
-							React.createElement(SessionConsistencyPanel, null)));
+								React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm-back", onClick: goBackFn }, "‹ " + backText)),
+							React.createElement(SessionConsistencyPanel, hostT ? { t: hostT } : {})));
 				});
 			});
 
@@ -1254,7 +1457,7 @@ window.__ModuleLoader__.load({
 					name: "sidebar.panellist",
 					id: PANEL_ID,
 					order: PANEL_ORDER,
-					label: function () { return t("nav"); },
+					label: function () { return t ? t("nav") : localeBackLabel() === "返回" ? "会话管理" : "Sessions"; },
 					locale: LOCALE_NS,
 				}, PanelIcon);
 			});

@@ -103,6 +103,18 @@ function createMockHost(dshDir) {
     workspaceRegistry: registry,
     sessionProjectionCache: projectionCache,
     sessions: { get() { return undefined; } },
+    // Minimal stand-in for DSH's SessionPersistence: the persisted listing
+    // reflects the live registry's durable state (indexed + archived ids), so
+    // removing a session through registry methods also removes it from list().
+    sessionPersistence: {
+      async list() {
+        const ids = new Set([
+          ...Object.values(registry.raw.tables?.workspaces || {}).flatMap((ws) => ws.sessionIds || []),
+          ...(registry.raw.global?.archivedSessionIds || []),
+        ]);
+        return [...ids].map((id) => ({ header: { id } }));
+      },
+    },
   };
   const initiallyKnown = new Set([
     ...Object.values(raw.tables && raw.tables.workspaces || {}).flatMap((ws) => ws.sessionIds || []),
