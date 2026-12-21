@@ -51,6 +51,9 @@ const PLUGIN_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version }
   catch { return null }
 })()
+// Local hotfix revision; package.json stays at the published 0.1.6 base.
+// Reported by GET /host so a reload/restart can be checked without deleting data.
+const PLUGIN_BUILD = '0.1.6+removed-dispatch.1'
 // 会话 ID 两种形态：老版 session-<uuid> 与新版裸 <uuid>（2026-10-25 实测 DSH 新建会话无前缀）
 const UUID_STR = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SESSION_ID_RE = new RegExp('^(?:session-)?' + UUID_STR + '$', 'i')
@@ -440,6 +443,7 @@ function isOfflineFixture(ctx) {
 /** Read-only diagnostics for the live services destructive routes rely on. */
 function hostCapabilities(ctx) {
   const out = {
+    build: PLUGIN_BUILD,
     registry: { available: false },
     projectionCache: { available: false, table: false },
     liveGuard: false,
@@ -803,6 +807,29 @@ function withBackupLocation(error, backupDir) {
   return wrapped
 }
 
+/** Dispatch `api-session/removed` for sessions this successful apply deleted.
+ *  DSH forwards this event to connected clients, which drop their stale
+ *  summaries. Without it the official sidebar keeps showing the deleted ids
+ *  under "未分组" until a full page reload (we removed them from
+ *  workspace.sessionIds, so they no longer belong to any group).
+ *  This reports successful Cordis dispatches only; it is not an end-to-end
+ *  delivery receipt for every connected client. Listener failures are logged
+ *  and never turn a completed delete into an error. */
+function emitSessionRemovals(ctx, ids) {
+  if (isOfflineFixture(ctx) || !ctx || typeof ctx.emit !== 'function') return 0
+  let dispatched = 0
+  for (const rawId of ids) {
+    const id = String(rawId)
+    try {
+      ctx.emit('api-session/removed', id)
+      dispatched += 1
+    } catch (e) {
+      ctx.logger?.warn?.(new Error(`failed to notify connected clients that session ${id} was removed: ${e instanceof Error ? e.message : String(e)}`))
+    }
+  }
+  return dispatched
+}
+
 async function applyPurge(plan, backupDir, ctx) {
   const ids = new Set(plan.targets.map(t => t.id))
   assertNoLiveSessions(ctx, ids)
@@ -830,6 +857,7 @@ async function applyPurge(plan, backupDir, ctx) {
   } catch (error) {
     throw withBackupLocation(error, backupDir)
   }
+  const dispatched = emitSessionRemovals(ctx, plan.targets.map(t => t.id))
   return {
     purged: plan.targets.length,
     diskBytes: plan.targets.reduce((n, t) => n + (t.diskSize ?? 0), 0),
@@ -843,6 +871,7 @@ async function applyPurge(plan, backupDir, ctx) {
     stillKnownByHost: forget.stillKnown,
     hostVerified: liveSync ? forget.verified === true : null,
     hostVerificationError: forget.verificationError ?? null,
+    removedDispatched: dispatched,
     backupDir,
     backupManifest: manifestFile,
   }
@@ -932,6 +961,7 @@ async function applyDelete(plan, backupDir, ctx) {
   } catch (error) {
     throw withBackupLocation(error, backupDir)
   }
+  const dispatched = emitSessionRemovals(ctx, plan.targets.map(t => t.id))
   return {
     deleted: plan.targets.length,
     removedDirs,
@@ -945,6 +975,7 @@ async function applyDelete(plan, backupDir, ctx) {
     stillKnownByHost: forget.stillKnown,
     hostVerified: liveSync ? forget.verified === true : null,
     hostVerificationError: forget.verificationError ?? null,
+    removedDispatched: dispatched,
     backupDir,
     backupManifest: manifestFile,
   }

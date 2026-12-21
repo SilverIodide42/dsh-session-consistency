@@ -14,7 +14,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
 (async () => {
   const mod = await import('./index.js');
 
-  function makeFixture(entries = [], setupHost, rpcHandler) {
+  function makeFixture(entries = [], setupHost, rpcHandler, options = {}) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-reg-'));
     const dsh = path.join(root, 'fake-dsh');
     const wsPath = path.join(root, 'ws');
@@ -58,9 +58,15 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     if (setupHost) setupHost(host, dsh, root);
     process.env.DSH_HOME = dsh;
     const routes = [];
+    const emitted = [];
+    const warnings = [];
     const ctx = host.attach({
-      logger: { warn() {} },
+      logger: { warn(msg) { warnings.push(msg instanceof Error ? msg.message : String(msg)); } },
       effect(fn) { return fn(); },
+      emit(name, ...args) {
+        emitted.push([name, ...args]);
+        if (typeof options.emitThrows === 'function' && options.emitThrows(name, ...args)) throw new Error('listener boom');
+      },
       webServer: { register(r) { routes.push(r); return () => {}; } },
     });
     mod.apply(ctx);
@@ -81,7 +87,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
         return { status: r.status, ...(await r.json()) };
       };
       resolve({
-        root, dsh, wsPath, cacheDir, indexFile, host, route, server,
+        root, dsh, wsPath, cacheDir, indexFile, host, route, server, emitted, warnings,
         get: (p) => reqJson('GET', p),
         post: (p, b) => reqJson('POST', p, b),
         backupRoot: path.join(wsPath, 'backup'),
@@ -148,6 +154,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     const r = await fx.post('/delete', { ids: [A], apply: true });
     check('缺少 projectionCache 服务时删除在备份前拒绝', r.ok === false && r.status === 500 && /sessionProjectionCache service is unavailable/.test(r.error.message));
     check('拒绝后日志/缓存/索引/备份均未变', fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', A)) && fs.existsSync(path.join(fx.cacheDir, A + '.json')) && fx.host.registry.pinnedSessionIds.includes(A) && !fs.existsSync(fx.backupRoot));
+    check('预检拒绝时不派发 api-session/removed（不会先让客户端隐藏仍存在的会话）', fx.emitted.length === 0);
     fx.close();
   }
   {
@@ -158,6 +165,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     const r = await fx.post('/purge', { apply: true });
     check('私有 header 索引形状异常时清理在备份前拒绝', r.ok === false && r.status === 500 && /workspaceRegistry\.headers|header index/.test(r.error.message));
     check('形状异常时不提前删投影缓存、不动索引、不建备份', fs.existsSync(path.join(fx.cacheDir, A + '.json')) && fx.host.projectionCache.memory.has(A) && fx.host.registry.pinnedSessionIds.includes(A) && !fs.existsSync(fx.backupRoot));
+    check('私有索引形状异常被拒绝时不派发 removed', fx.emitted.length === 0);
     fx.close();
   }
   {
@@ -167,6 +175,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     });
     const r = await fx.post('/delete', { ids: [A], apply: true });
     check('缺少 live sessions 服务时拒绝删除（无法证明非运行中）', r.ok === false && r.status === 500 && /sessions service is unavailable/.test(r.error.message) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', A)) && !fs.existsSync(fx.backupRoot));
+    check('缺少 live sessions 服务时不派发 removed', fx.emitted.length === 0);
     fx.close();
   }
   {
@@ -178,6 +187,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     check('缺少 persistence 服务时 status 仍返回并带 warnings', st.ok && st.value.warnings && st.value.warnings.some((w) => /sessionPersistence service is unavailable/.test(w)));
     const r = await fx.post('/delete', { ids: [A], apply: true });
     check('缺少 persistence 服务时删除在备份前拒绝（不能跳过子代理识别与复核）', r.ok === false && r.status === 500 && /sessionPersistence service is unavailable/.test(r.error.message) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', A)) && !fs.existsSync(fx.backupRoot));
+    check('缺少 persistence 服务被拒绝时不派发 removed', fx.emitted.length === 0);
     fx.close();
   }
   {
@@ -188,6 +198,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     const st = await fx.get('/status');
     const del = await fx.post('/delete', { ids: [A], apply: true });
     check('persistence.list 返回非数组时 status 告警、删除 503 拒绝', st.ok && st.value.warnings.some((w) => /did not return an array/.test(w)) && del.ok === false && del.status === 503 && /did not return an array/.test(del.error.message) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', A)));
+    check('persistence.list 形状异常被拒绝时不派发 removed', fx.emitted.length === 0);
     fx.close();
   }
   {
@@ -198,6 +209,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     const r = await fx.post('/purge', { apply: true });
     check('workspaceRegistry.headers 缺失时清理在备份前拒绝，不再把缺失容器当空索引', r.ok === false && r.status === 500 && /workspaceRegistry\.headers is missing/.test(r.error.message));
     check('缺失 header 索引时文件/缓存/索引/备份均未动', fs.existsSync(path.join(fx.cacheDir, A + '.json')) && fx.host.registry.pinnedSessionIds.includes(A) && !fs.existsSync(fx.backupRoot));
+    check('缺失 header 索引被拒绝时不派发 removed', fx.emitted.length === 0);
     fx.close();
   }
 
@@ -211,6 +223,7 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     const r = await fx.post('/delete', { ids, apply: true });
     check('批量删除 4 个会话仍成功且 hostVerified=true', r.ok && r.value.deleted === 4 && r.value.hostVerified === true);
     check('批量宿主复核只做一次 persistence.list（含预扫描共 2 次，不随 N 线性增长）', listCalls === 2);
+    check('删除成功后逐条派发 api-session/removed（供 DSH 转发给已连接客户端）', r.value.removedDispatched === 4 && fx.emitted.filter(([name]) => name === 'api-session/removed').map(([, id]) => id).sort().join(',') === ids.slice().sort().join(','));
     fx.close();
   }
   {
@@ -241,10 +254,41 @@ const id = (n) => `session-${String(n).padStart(8, '0')}-0000-4000-8000-${String
     check('清理预览给出两个目标', preview.ok && preview.value.targets.length === 2);
     const r = await fx.post('/purge', { apply: true, ids: [T1], orphans: false });
     check('apply 带预览 ids 时只清 T1，未预览的 T2 保持原样', r.ok && r.value.purged === 1 && !fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', T1)) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', T2)));
+    check('purge 只对本次预览命中的目标派发 api-session/removed（T2 保留不派发）', r.value.removedDispatched === 1 && fx.emitted.some(([name, id]) => name === 'api-session/removed' && id === T1) && !fx.emitted.some(([name, id]) => name === 'api-session/removed' && id === T2));
     const nothing = await fx.post('/purge', { apply: true, ids: [T1], orphans: false });
     check('预览目标在确认期间均已消失时返回 nothingToDo 且不建新备份', nothing.ok && nothing.value.purged === 0 && nothing.value.nothingToDo === true);
     const backups = fs.readdirSync(fx.backupRoot);
     check('只存在第一次实际清理的一份备份目录', backups.length === 1);
+    check('重复 apply 已清理的目标不重复派发 removed', fx.emitted.filter(([name]) => name === 'api-session/removed').length === 1);
+    fx.close();
+  }
+
+  // 6b) Notification boundaries: skipped rows are never announced, and one
+  //     throwing listener neither blocks later ids nor fails a completed delete.
+  {
+    const D = id(123), U = id(124), S = id(125);
+    const fx = await makeFixture([
+      { id: D, archived: true, title: 'deletable' },
+      { id: U, title: 'visible' },
+      { id: S, archived: true, title: 'child' },
+    ], (host) => {
+      host.services.sessionPersistence = { list: async () => [{ header: { id: S, origin: 'subagent', parentSession: id(1), delegationDepth: 1 } }] };
+    });
+    const r = await fx.post('/delete', { ids: [D, U, S], apply: true });
+    check('批量 delete 只删归档可删目标，未归档与子代理原样保留', r.ok && r.value.deleted === 1 && !fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', D)) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', U)) && fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', S)) && fs.existsSync(path.join(fx.cacheDir, S + '.json')));
+    check('未归档与子代理即使出现在请求 ids 中也不派发 removed', r.value.removedDispatched === 1 && fx.emitted.length === 1 && fx.emitted[0][0] === 'api-session/removed' && fx.emitted[0][1] === D);
+    fx.close();
+  }
+  {
+    const E1 = id(126), E2 = id(127), E3 = id(128);
+    const fx = await makeFixture(
+      [E1, E2, E3].map((x) => ({ id: x, archived: true, title: x })),
+      undefined, undefined,
+      { emitThrows: (name, id) => name === 'api-session/removed' && id === E2 },
+    );
+    const r = await fx.post('/delete', { ids: [E1, E2, E3], apply: true });
+    check('单个 removed 监听器抛错不回滚已完成的删除、不阻止后续 ID 派发', r.ok && r.value.deleted === 3 && r.value.removedDispatched === 2 && fx.emitted.filter(([name]) => name === 'api-session/removed').length === 3 && [E1, E2, E3].every((x) => !fs.existsSync(path.join(fx.dsh, 'sessions', 'ws-k', x))));
+    check('监听器抛错被记 warning（removedDispatched 只计成功派发）', fx.warnings.some((w) => w.includes('failed to notify connected clients') && w.includes(E2)));
     fx.close();
   }
 

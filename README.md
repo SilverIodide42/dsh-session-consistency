@@ -136,11 +136,11 @@ node ux-test.cjs           # 交互体验 22 项（排序/空态出口/静默刷
 node integ-check.cjs       # 集成验证 8 项（真宿主路由 + 假 React 全链路渲染）
 node host-guard-test.cjs   # 宿主安全护栏 19 项（缺服务拒绝、活会话拒绝、明文/v3/v0 日志删除备份、未装载陈旧缓存清理、宿主私有 header 索引遗忘与归档拒绝、UTF-8 分块）
 node safety-ui-test.cjs    # 行为级 UI 回归 34 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、体检提示词刷新）
-node regression-test.cjs   # 2026-12-21 宿主端回归 41 项（日志头识别子代理、0 字节日志、预检顺序、缺失 persistence/headers fail-closed、批量 listing、清理 ids 绑定、RPC envelope/cookie/base 不串端口、无数据归档拒绝、未入索引的归档会话恢复）
+node regression-test.cjs   # 2026-12-21 宿主端回归 54 项（日志头识别子代理、0 字节日志、预检顺序、缺失 persistence/headers fail-closed、批量 listing、清理 ids 绑定、RPC envelope/cookie/base 不串端口、无数据归档拒绝、未入索引的归档会话恢复、api-session/removed 派发边界与监听器异常隔离）
 node regression-ui-test.cjs # 2026-12-21 客户端回归 49 项（250 行全选、跨筛选资格、清理预览 ids、计划失败重试、status/plan 解耦、假备份提示、宿主 locale 含等值 key、a11y、窄屏换行、2300 目标分片清理与后续批失败提示）
 ```
 
-合计 **222 项**（132 项既有 + 90 项审计回归；含「已遗忘会话再归档被宿主以 unknown 拒绝」回归）。
+合计 **235 项**（132 项既有 + 103 项审计/后续回归；含「已遗忘会话再归档被宿主以 unknown 拒绝」回归）。
 
 ## 0.1.6：2026-12-21 全面审计加固
 
@@ -153,6 +153,10 @@ node regression-ui-test.cjs # 2026-12-21 客户端回归 49 项（250 行全选�
 - **体验与可访问性**：宿主 locale 优先于 `navigator.language`；第二轮修复英文译名恰好等于 key（`total`/`hidden`）时误回退中文混排的问题；Switch、搜索框、行操作按钮补可访问名称，表头支持 `mixed/indeterminate`，提示横幅分 `role=status/alert`，分组标签本地化；窄屏行可换行（标题保留最小伸缩基准）；子代理按可见 label 排序；体检空提示词不再误报“全部 healthy”，网络错误不再误附缺库诊断，复制失败改用错误横幅；重复成功提示会重置 4.5s 定时器；客户端超时文案本地化。
 - **其它二轮修复**：`mintCookie` 兼容 credentials 记录位于 EOF/无尾随空白及带引号/base64 字符；默认工作区路径失效时 backup/doctor 回退到其它存在的工作区；`detectHostBase` 不再跨 ctx 缓存端口（修复同进程切换端口/夹具多实例时 RPC 发往已关闭旧端口）；新增 archive/restore 宿主 RPC envelope、auth cookie 与同源 Origin 的假服务器回归；修复红队确认的回归——已归档、日志完好但不在 `workspace.sessionIds`（删除工作区后的合法 DSH 状态）的会话恢复被误拒，现归档仍要求索引成员而恢复按 `archivedSessionIds` 存在 + 日志完好 + 非子代理放行。
 - **验证**：10 个测试入口共 222 项；真实 `~/.dsh` 只读复核为 43 会话（active 16 / archived 12 / subagent 15 / 其余 0），`/plan` 目标为空；真实日志头统计 origin=subagent 15 与缓存识别一致。升级 0.1.6 后因宿主半改动需整体重启 DSH。
+
+### v0.1.6 之后的未发版修复
+
+- **删除后官方侧栏残留「未分组」**（2026-12-21 本机 hotfix，已装入 desktop profile，未发版）：插件清理只摘除 `workspace.json` 的成员/归档索引并删盘，不会触发 DSH 官方 SessionController 的 `session/disposed`，所以已打开页面的客户端还留着被删会话的旧 summary；这些 ID 已不在 `workspace.sessionIds`，官方侧栏便把旧 summary 当成「未分组」显示，整页刷新即消失。现在 `purge`/`delete` 全部成功后逐条 `ctx.emit('api-session/removed', id)`：该事件在官方 `dsh-api-remotes` 转发白名单中，经 Gateway 到达客户端的 `handleSessionRemoved`，从 summary 列表移除旧行（与官方 `session/disposed` 路径相同）。返回值 `removedDispatched` 是成功派发到 Cordis 总线的条数，不是客户端送达/渲染确认；仅覆盖本次 apply 完整成功路径上的 `plan.targets`（预检失败、dry-run、跳过项、nothingToDo 不派发；重复 apply 不重复派发；单个监听器抛错只记 warning、不回滚删除、不阻断后续 ID）。若清理中途失败或客户端当时离线，刷新/重连后的 `session/list` 基线会收敛。回归新增 11 项（预检拒绝零派发、混合批量只通知可删目标、幂等、监听器异常隔离），10 个入口合计 235 项全绿。`package.json` 版本保持 0.1.6 基线，`GET /host` 的 `build` 返回 `0.1.6+removed-dispatch.1` 用于确认运行中宿主加载的修订；旧进程需由 profile HMR 重新组合或整体重启 DSH 才生效。
 
 ## 0.1.5 修复
 
