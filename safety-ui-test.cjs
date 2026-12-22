@@ -332,6 +332,173 @@ const check = (name, cond) => { console.log((cond ? '✔' : '✖') + ' ' + name)
     h.dispose();
   }
 
+  // ===== Scenario 4: a live archived delete offers deferral to the next DSH start =====
+  {
+    const liveId = 'session-66660000-0000-4000-8000-000000000006';
+    const makeReport = () => ({
+      dshDir: 'X', indexFile: 'Y',
+      sessions: [{ id: liveId, status: 'archived', hidden: true, title: '仍被占用的归档', onDisk: true, diskSize: 512, inCache: true, residual: false, mtime: 1 }],
+      summary: { total: 1, active: 0, archived: 1, archivedResidual: 0, tombstone: 0, orphan: 0, subagent: 0, missing: 0 },
+    });
+    const api = makeApi({
+      status: () => makeReport(),
+      purge: () => ({ dryRun: true, targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } }),
+      archive: () => ({ changed: 0, results: [] }),
+      delete: async (body) => {
+        if (body.apply !== true) {
+          return { dryRun: true, targets: [{ id: liveId, status: 'archived', hidden: true, title: '仍被占用的归档', hasLog: true, diskSize: 512 }], skipped: [] };
+        }
+        if (body.deferLive === true) {
+          return { deleted: 0, deferred: 1, pendingIds: [liveId], pendingCount: 1 };
+        }
+        return { __raw: { ok: false, error: {
+          message: 'refusing to remove live session(s): ' + liveId + ' — archiving/stopping a session does not unload its live runtime; restart DSH, then retry the permanent delete',
+          code: 'LIVE_SESSIONS', details: { ids: [liveId] },
+        } } };
+      },
+    });
+    const h = createHarness(api.fetchMock);
+    const confirms = [];
+    h.sandbox.window.confirm = (msg) => { confirms.push(msg); return true; };
+    h.mount(h.saved.SessionConsistencyPanel, {});
+    await h.flush();
+    const headerCb = h.nodes().find((n) => n.t === 'input' && n.p && n.p.type === 'checkbox' && n.p['aria-label'] === '全选当前筛选结果');
+    headerCb.p.onChange();
+    await h.flush();
+    const delBtn = h.buttons('删除选中')[0];
+    delBtn.p.onClick();
+    await h.flush(16);
+    const applyCalls = api.calls.filter((c) => c.path === 'delete' && c.body && c.body.apply === true);
+    check('live 拒绝后二次确认说明仍被 DSH 占用并提议下次启动自动删除',
+      confirms.length === 2 && /仍被 DSH 运行时占用/.test(confirms[1] || '') && /下次启动 DSH 时自动删除/.test(confirms[1] || ''));
+    check('二次确认后只把 live 归档 ID 以 deferLive=true 登记', applyCalls.length === 2
+      && JSON.stringify(applyCalls[0].body.ids) === JSON.stringify([liveId])
+      && applyCalls[0].body.deferLive === undefined
+      && applyCalls[1].body.deferLive === true && JSON.stringify(applyCalls[1].body.ids) === JSON.stringify([liveId]));
+    check('登记成功提示要求完全退出并重开 DSH，且不把拒绝当报错横幅', h.text().includes('已登记 1 个归档会话')
+      && h.text().includes('完全退出并重新打开 DSH') && !h.text().includes('refusing to remove live session'));
+    h.dispose();
+  }
+
+  // ===== Scenario 5: declining the deferral prompt never queues a delete and shows the refusal =====
+  {
+    const liveId = 'session-77770000-0000-4000-8000-000000000007';
+    const api = makeApi({
+      status: () => ({
+        dshDir: 'X', indexFile: 'Y',
+        sessions: [{ id: liveId, status: 'archived', hidden: true, title: '取消登记', onDisk: true, diskSize: 256, inCache: true, residual: false, mtime: 1 }],
+        summary: { total: 1, active: 0, archived: 1, archivedResidual: 0, tombstone: 0, orphan: 0, subagent: 0, missing: 0 },
+      }),
+      purge: () => ({ dryRun: true, targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } }),
+      archive: () => ({ changed: 0, results: [] }),
+      delete: async (body) => {
+        if (body.apply !== true) return { dryRun: true, targets: [{ id: liveId, status: 'archived', hidden: true, title: '取消登记', hasLog: true, diskSize: 256 }], skipped: [] };
+        return { __raw: { ok: false, error: { message: 'refusing to remove live session(s): ' + liveId, code: 'LIVE_SESSIONS', details: { ids: [liveId] } } } };
+      },
+    });
+    const h = createHarness(api.fetchMock);
+    let confirms = 0;
+    h.sandbox.window.confirm = () => { confirms += 1; return confirms === 1; };
+    h.mount(h.saved.SessionConsistencyPanel, {});
+    await h.flush();
+    h.nodes().find((n) => n.t === 'input' && n.p && n.p.type === 'checkbox' && n.p['aria-label'] === '全选当前筛选结果').p.onChange();
+    await h.flush();
+    h.buttons('删除选中')[0].p.onClick();
+    await h.flush(12);
+    const applyCalls = api.calls.filter((c) => c.path === 'delete' && c.body && c.body.apply === true);
+    check('拒绝自动删除登记：不发送 deferLive 请求', confirms === 2 && applyCalls.length === 1 && applyCalls[0].body.deferLive === undefined);
+    check('拒绝后仍向用户显示宿主拒绝原因', h.text().includes('refusing to remove live session'));
+    h.dispose();
+  }
+
+  // ===== Scenario 6: Doctor v2 — session health, overview stats, filters and enriched AI prompt =====
+  {
+    const now = Date.now();
+    const okCheck = { id: 'workspace-disk-1', area: 'disk', level: 'ok', message: 'DISK-OK-MSG', suggestion: 'DISK-SUGGEST' };
+    const warnCheck = { id: 'workspace-dupes-1', area: 'dupes', level: 'warn', message: 'DUPES-WARN-MSG', suggestion: 'DUPES-SUGGEST' };
+    const sessionChecks = [
+      { id: 'session-index', area: 'sessions', level: 'ok', message: 'SESSION-INDEX-OK', suggestion: 'INDEX-SUGGEST' },
+      { id: 'session-cache', area: 'sessions', level: 'info', message: 'SESSION-INFO-MSG', suggestion: 'INFO-SUGGEST' },
+      { id: 'session-runtime', area: 'sessions', level: 'warn', message: 'SESSION-LIVE-WARN', suggestion: 'SESSION-LIVE-SUGGEST', details: { ids: ['session-x'] } },
+      { id: 'session-residue', area: 'sessions', level: 'error', message: 'SESSION-ERROR-MSG', suggestion: 'RESIDUE-SUGGEST' },
+    ];
+    const checks = [okCheck, warnCheck, ...sessionChecks];
+    const report = {
+      schemaVersion: 2, score: 84, workspace: 'D:/mock-ws', generatedAt: new Date(now).toISOString(), durationMs: 1234,
+      summary: { total: 6, ok: 2, info: 1, warn: 2, error: 1, issues: 3 },
+      findings: [okCheck, warnCheck], checks,
+      sessionHealth: {
+        level: 'error', checks: sessionChecks,
+        summary: { total: 5, active: 1, archived: 1, residual: 1, orphan: 1, subagent: 1, liveCount: 2, liveArchived: 1, pendingDeletes: 1, onDiskBytes: 1024, cacheMissing: 0 },
+      },
+      disk: {
+        totalBytes: 4096, totalFiles: 5,
+        byExt: [{ ext: '.md', count: 1, bytes: 100 }],
+        topDirs: [{ dir: 'docs', files: 2, bytes: 300 }],
+        largest: [{ rel: 'docs/a.md', size: 200 }],
+      },
+      dupes: { groups: [{ size: 1024, count: 2, wasted: 1024, files: ['a.bin', 'b.bin'] }], groupCount: 1, wastedTotal: 1024 },
+      docs: { broken: [{ doc: 'docs/x.md', ref: 'docs/missing.md' }], brokenCount: 1, refCount: 2, okCount: 1, checkedDocs: 1, ignoredCount: 2, ignored: [] },
+      backups: { exists: true, entries: [{ name: 'b1', bytes: 100 }], totalBytes: 100, stale: [{ name: 'old-backup', bytes: 50, daysOld: 45 }] },
+      tmp: { exists: true, bytes: 300, files: 2, byExt: [{ ext: '.bin', count: 2, bytes: 300 }] },
+      usage: {
+        available: true, table: 'days', activeDays: 2, lastSeen: now,
+        grand: { tokens: 190, requests: 3 },
+        byModel: [{ provider: 'codearts', model: 'deepseek-v4.1-flash', tokens: 190, requests: 3, turns: 2 }],
+        byDay: [], goalPct: 0.00000019,
+      },
+    };
+    const api = makeApi({ doctor: () => report });
+    const h = createHarness(api.fetchMock);
+    h.mount(h.saved.DoctorTab, { L: (k) => k });
+    await h.flush();
+    let t = h.text();
+    check('Doctor v2 展示健康分、等级与元信息', t.includes('84 / 100') && t.includes('doctorGradeGood') && t.includes('doctorGeneratedAt') && t.includes('doctorDuration'));
+    check('Doctor v2 展示会话专项概览与各状态指标', t.includes('doctorSessionTitle') && t.includes('doctorSessionLiveArchived')
+      && t.includes('doctorSessionPending') && t.includes('doctorSessionCacheMissing') && t.includes('SESSION-LIVE-WARN'));
+    check('Doctor v2 展示磁盘 Top、超龄备份、tmp 构成、文档忽略数', t.includes('doctorTopDirs') && t.includes('docs/a.md')
+      && t.includes('old-backup') && t.includes('doctorTmpByExt') && t.includes('doctorIgnoredRefs'));
+    check('Doctor v2 展示用量概览与模型 Top', t.includes('doctorUsageTitle') && t.includes('deepseek-v4.1-flash') && t.includes('doctorUsageTokens'));
+    const statNodes = h.nodes().filter((n) => n.p && n.p.className === 'dsm-sm_stat');
+    check('Doctor v2 渲染概览/会话/用量统计条', statNodes.length >= 20);
+
+    h.buttons('doctorOnlyIssues')[0].p.onClick();
+    await h.flush();
+    t = h.text();
+    check('等级筛选「仅问题」只保留 warn/error', t.includes('DUPES-WARN-MSG') && t.includes('SESSION-ERROR-MSG')
+      && !t.includes('DISK-OK-MSG') && !t.includes('SESSION-INFO-MSG'));
+    const areaSelect = h.nodes().find((n) => n.t === 'select' && n.p && n.p['aria-label'] === 'ariaDoctorArea');
+    check('领域筛选下拉带可访问名称并包含会话领域', !!areaSelect && areaSelect.c.some((o) => o && o.p && o.p.value === 'sessions'));
+    areaSelect.p.onChange({ target: { value: 'sessions' } });
+    await h.flush();
+    t = h.text();
+    check('按领域筛选只显示会话专项检查', t.includes('SESSION-LIVE-WARN') && !t.includes('DUPES-WARN-MSG'));
+    h.buttons('clearFilters')[0].p.onClick();
+    await h.flush();
+    const search = h.nodes().find((n) => n.t === 'input' && n.p && n.p['aria-label'] === 'doctorSearch');
+    search.p.onChange({ target: { value: 'DUPES-WARN' } });
+    await h.flush();
+    t = h.text();
+    check('关键词搜索命中检查项消息', t.includes('DUPES-WARN-MSG') && !t.includes('SESSION-LIVE-WARN'));
+    search.p.onChange({ target: { value: 'NO-SUCH-CHECK-XYZ' } });
+    await h.flush();
+    check('无匹配时显示空态与清空筛选出口', h.text().includes('doctorNoMatches') && h.buttons('clearFilters').length === 1);
+    h.buttons('clearFilters')[0].p.onClick();
+    await h.flush();
+    check('清空筛选后恢复全部检查项', h.text().includes('SESSION-LIVE-WARN') && h.text().includes('DISK-OK-MSG'));
+
+    h.buttons('aiPromptGen')[0].p.onClick();
+    await h.flush();
+    const ta = h.nodes().find((n) => n.t === 'textarea');
+    const promptText = ta ? String(ta.p.value) : '';
+    check('增强 AI 提示词包含分数、优先级、建议与会话健康', promptText.includes('84 / 100') && promptText.includes('【优先处理：警告/错误】')
+      && promptText.includes('DUPES-WARN-MSG') && promptText.includes('建议：DUPES-SUGGEST')
+      && promptText.includes('【会话健康】ERROR') && promptText.includes('SESSION-LIVE-WARN'));
+    check('增强 AI 提示词包含用量概览与只读/备份约束', promptText.includes('【DSH 用量】累计 190 tokens')
+      && promptText.includes('先列修复计划') && promptText.includes('不要手工删文件') && promptText.includes('重跑体检验证'));
+    h.dispose();
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

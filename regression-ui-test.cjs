@@ -419,7 +419,7 @@ const byClass = (h, cls) => h.nodes().filter((n) => n.p && typeof n.p.className 
     h.mount(h.saved.SessionConsistencyPanel, { t: enT });
     await h.flush();
     check('宿主英文 locale 覆盖 navigator(zh)：界面显示英文标签', h.text().includes('Sessions') && h.text().includes('Purge residue') && h.text().includes('Refresh') && !h.text().includes('待清理对象'));
-    check('英文译名恰好等于 key（total/hidden）时也不回退成中文混排', h.text().includes('total') && h.text().includes('hidden') && !h.text().includes('总计') && !h.text().includes('隐藏中'));
+  check('英文译名恰好等于 key（total/hidden）时也不回退成中文混排', h.text().includes('total') && h.text().includes('hidden') && !h.text().includes('总计') && !h.text().includes('已归档'));
     h.dispose();
   }
 

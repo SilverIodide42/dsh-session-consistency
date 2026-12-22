@@ -73,6 +73,7 @@ const hiddenSession = (id, title, size) => ({ id, status: 'active', hidden: true
   // 重构后删除只在批量条出现（未勾选时不存在），故此处不断言独立删除按钮
   check('搜索框存在', withHidden.includes('"type":"search"'));
   check('搜索提示文案', withHidden.includes('搜索标题或 ID'));
+  check('归档筛选标签显示「已归档」且不再出现「隐藏中」', withHidden.includes('"已归档"') && !withHidden.includes('隐藏中'));
 
   // 未勾选时批量条不出现（批量删除按钮隐藏）
   check('未勾选时无批量操作条', !withHidden.includes('dsm-sm_batch'));

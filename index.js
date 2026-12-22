@@ -20,6 +20,9 @@
  *                                      → PERMANENT delete: session dirs + projcache + index
  *                                        (archived sessions only unless includeUnhidden;
  *                                        always backs up first; dry-run by default)
+ *                                      apply:true + deferLive:true → delete cold targets now and
+ *                                        enqueue live archived targets for the next host start
+ *                                        (still refuses unarchived and subagent targets)
  *
  * The route handler follows the dsh-usage-statistics-panel conventions:
  * loopback/trusted-origin fence, JSON envelope { ok, value | error }.
@@ -47,13 +50,16 @@ const LOG_FILE_RE = /^session(?:\.v([1-9][0-9]*))?\.jsonl(?:\.zstd)?$/u
 const SESSION_FILE = 'session.v4.jsonl.zstd' // legacy fallback for older backup manifests only
 const PROJCACHE_DIR = path.join('storages', 'session_projcache', 'sessions')
 const WORKSPACE_JSON = path.join('storages', 'workspace.json')
+// Durable requests created when a user asks to delete an archived session that
+// the running host still holds as a live runtime. Processed before the client
+// can re-activate the session on the next host start.
+const PENDING_DELETE_FILE = path.join('storages', 'session-consistency-pending-delete.json')
 const PLUGIN_VERSION = (() => {
   try { return JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version }
   catch { return null }
 })()
-// Local hotfix revision; package.json stays at the published 0.1.6 base.
 // Reported by GET /host so a reload/restart can be checked without deleting data.
-const PLUGIN_BUILD = '0.1.6+removed-dispatch.1'
+const PLUGIN_BUILD = '0.1.7'
 // 会话 ID 两种形态：老版 session-<uuid> 与新版裸 <uuid>（2026-10-25 实测 DSH 新建会话无前缀）
 const UUID_STR = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SESSION_ID_RE = new RegExp('^(?:session-)?' + UUID_STR + '$', 'i')
@@ -168,6 +174,61 @@ function readIndex(dshDir) {
     }
   }
   return { file, raw, archived, activeMap }
+}
+
+// ---------- deferred permanent deletion (next host start) ----------
+
+/** Persisted queue of archived session ids the user asked to delete, but which
+ *  were still owned by a live runtime in the requesting process. It is only
+ *  drained while the target is cold and still archived. */
+function pendingDeleteFile(dshDir) {
+  return path.join(dshDir, PENDING_DELETE_FILE)
+}
+
+function readPendingDeletes(dshDir) {
+  const file = pendingDeleteFile(dshDir)
+  let raw
+  try {
+    raw = fs.readFileSync(file, 'utf8')
+  } catch (e) {
+    if (e && e.code === 'ENOENT') return { file, exists: false, ids: [], error: null }
+    return { file, exists: true, ids: [], error: `pending-delete file unreadable: ${e.message}` }
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.ids)) {
+      throw new Error('expected { version: 1, ids: string[] }')
+    }
+    if (parsed.ids.some(id => typeof id !== 'string' || !SESSION_ID_RE.test(id))) {
+      throw new Error('ids must contain only session ids')
+    }
+    return { file, exists: true, ids: [...new Set(parsed.ids)], error: null }
+  } catch (e) {
+    return { file, exists: true, ids: [], error: `pending-delete file is corrupt (${e.message}); leaving it untouched` }
+  }
+}
+
+function writePendingDeletes(dshDir, ids) {
+  const file = pendingDeleteFile(dshDir)
+  const clean = [...new Set(ids)]
+  if (clean.length === 0) {
+    if (fs.existsSync(file)) fs.rmSync(file, { force: true })
+    return { file, ids: [] }
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  writeIndexAtomic(file, { version: 1, updatedAt: new Date().toISOString(), ids: clean })
+  return { file, ids: clean }
+}
+
+function addPendingDeletes(dshDir, ids) {
+  const pending = readPendingDeletes(dshDir)
+  if (pending.error) throw new Error(pending.error)
+  const merged = [...new Set([...pending.ids, ...ids])]
+  if (merged.length > MAX_BATCH_IDS) {
+    throw new ApiError(400, `too many pending deletes (max ${MAX_BATCH_IDS})`)
+  }
+  writePendingDeletes(dshDir, merged)
+  return merged
 }
 
 function buildReport(dshDir, { subagentIds = null, subagentScanError = null } = {}) {
@@ -436,6 +497,11 @@ function hostService(ctx, name) {
   } catch { return null }
 }
 
+function isSessionLive(ctx, id) {
+  const sessions = hostService(ctx, 'sessions')
+  return !!(sessions && typeof sessions.get === 'function' && sessions.get(String(id)) !== undefined)
+}
+
 function isOfflineFixture(ctx) {
   return !!(ctx && ctx.__sessionConsistencyFixture === true)
 }
@@ -552,7 +618,12 @@ function assertNoLiveSessions(ctx, ids) {
   const live = []
   for (const id of ids) { if (sessions.get(String(id)) !== undefined) live.push(String(id)) }
   if (live.length > 0) {
-    throw new Error(`refusing to remove live session(s): ${live.join(', ')} — archiving/stopping a session does not unload its live runtime; restart DSH, then retry the permanent delete`)
+    throw new ApiError(
+      409,
+      `refusing to remove live session(s): ${live.join(', ')} — archiving/stopping a session does not unload its live runtime; restart DSH, then retry the permanent delete`,
+      'LIVE_SESSIONS',
+      { ids: live },
+    )
   }
 }
 
@@ -880,7 +951,7 @@ async function applyPurge(plan, backupDir, ctx) {
 // ---------- 永久删除（归档会话清理；三处 + 恒先备份） ----------
 // 宿主无「持久化删除会话」的公开 RPC（session/delete 只动运行时态，实测三处数据不变），
 // 因此由本插件按旧 CLI purge 同款语义执行：会话目录 + projcache + 索引三处，先备份再删。
-// 安全护栏：只允许删除「已归档（隐藏中）」的会话；孤儿/活跃会话必须显式 force。
+// 安全护栏：只允许删除「已归档」的会话；孤儿/活跃会话必须显式 force。
 
 /** 删除计划：{ targets: [{id, status, hidden, diskDir, cacheFile, title, diskSize}], totals } */
 function buildDeletePlan(dshDir, ids, { includeUnhidden = false, subagentIds = null, subagentScanError = null } = {}) {
@@ -981,6 +1052,157 @@ async function applyDelete(plan, backupDir, ctx) {
   }
 }
 
+/** Apply a delete plan, optionally deferring targets that still have a live
+ *  runtime. Only callers that explicitly opt in reach the deferring branch;
+ *  the default remains a fail-closed 409 LIVE_SESSIONS. Cold targets are
+ *  deleted immediately with the usual backup-first flow; live ones are
+ *  recorded for the next host start, before any client can re-open them. */
+async function applyDeleteWithOptions(plan, dshDir, ctx, { deferLive = false } = {}) {
+  if (!deferLive) {
+    const backupDir = resolveBackupDir(dshDir, plan.indexFile)
+    return { ...(await applyDelete(plan, backupDir, ctx)), deferred: 0, pendingIds: [], pendingCount: 0 }
+  }
+  const liveTargets = []
+  const coldTargets = []
+  for (const target of plan.targets) {
+    if (isSessionLive(ctx, target.id)) liveTargets.push(target)
+    else coldTargets.push(target)
+  }
+  const liveIds = liveTargets.map(t => t.id)
+  const pendingIds = liveIds.length > 0 ? addPendingDeletes(dshDir, liveIds) : []
+  let applied = null
+  if (coldTargets.length > 0) {
+    const backupDir = resolveBackupDir(dshDir, plan.indexFile)
+    applied = await applyDelete({ ...plan, targets: coldTargets }, backupDir, ctx)
+  }
+  return {
+    ...(applied ?? {
+      deleted: 0, removedDirs: 0, removedCache: 0, diskBytes: 0,
+      removedArchived: 0, removedSessionIds: 0, removedPinned: 0,
+      syncedWithHost: false, forgottenByHost: 0, stillKnownByHost: [],
+      hostVerified: null, removedDispatched: 0, backupDir: null, backupManifest: null,
+    }),
+    deferred: liveIds.length,
+    pendingIds: liveIds,
+    pendingCount: pendingIds.length,
+  }
+}
+
+/** True once the host services pending deletion relies on look usable. The
+ *  full shape checks still run inside applyDelete before any mutation. */
+function pendingDeleteHostReady(ctx) {
+  if (isOfflineFixture(ctx)) return false
+  const caps = hostCapabilities(ctx)
+  return caps.liveGuard
+    && caps.registry.available && caps.registry.shape === 'ok'
+    && caps.projectionCache.available && caps.projectionCache.table === true
+    && caps.persistence.available
+}
+
+/** Drain durable delete requests that a previous process could not complete
+ *  because the session was live. Runs once when this plugin loads, while the
+ *  archived session is normally still cold; targets that became live again
+ *  stay queued rather than being removed underneath a runtime. Targets that
+ *  are no longer eligible (unarchived, protected, already gone) are dropped. */
+async function processPendingDeletes(ctx) {
+  const dshDir = resolveDshHome()
+  const first = readPendingDeletes(dshDir)
+  if (first.error) {
+    ctx.logger?.warn?.(new Error(`session-consistency: ${first.error}`))
+    return { skipped: 'corrupt' }
+  }
+  if (first.ids.length === 0) return { processed: 0 }
+  return runExclusive(async () => {
+    const pending = readPendingDeletes(dshDir)
+    if (pending.error) {
+      ctx.logger?.warn?.(new Error(`session-consistency: ${pending.error}`))
+      return { skipped: 'corrupt' }
+    }
+    if (pending.ids.length === 0) return { processed: 0 }
+    const scan = await scanHostSubagents(ctx)
+    if (scan.error) {
+      ctx.logger?.warn?.(new Error(`session-consistency: pending delete kept because host session metadata is unavailable (${scan.error})`))
+      return { error: scan.error }
+    }
+    const plan = buildDeletePlan(dshDir, pending.ids, { subagentIds: scan.ids, subagentScanError: scan.error })
+    if (plan.error) {
+      ctx.logger?.warn?.(new Error(`session-consistency: pending delete kept because the delete plan failed (${plan.error})`))
+      return { error: plan.error }
+    }
+    const targetsById = new Map(plan.targets.map(t => [t.id, t]))
+    const coldTargets = []
+    const remaining = []
+    for (const id of pending.ids) {
+      const target = targetsById.get(id)
+      // Gone, unarchived, or protected (subagent/orphan): the request no longer applies.
+      if (!target) continue
+      if (isSessionLive(ctx, id)) remaining.push(id)
+      else coldTargets.push(target)
+    }
+    let applied = null
+    if (coldTargets.length > 0) {
+      try {
+        assertMutationPreconditions(ctx)
+        const backupDir = resolveBackupDir(dshDir, plan.indexFile)
+        applied = await applyDelete({ ...plan, targets: coldTargets }, backupDir, ctx)
+        ctx.logger?.info?.(`session-consistency: pending delete removed ${applied.deleted} archived session(s); backup at ${applied.backupDir}`)
+      } catch (e) {
+        // Keep these requests: deletion may have failed before backup or mid-way.
+        // A later start recomputes eligibility, so already-removed ids drop out.
+        remaining.push(...coldTargets.map(t => t.id))
+        ctx.logger?.warn?.(new Error(`session-consistency: pending delete failed and stays queued: ${e instanceof Error ? e.message : String(e)}`))
+      }
+    }
+    try {
+      writePendingDeletes(dshDir, remaining)
+    } catch (e) {
+      ctx.logger?.warn?.(new Error(`session-consistency: pending delete queue could not be updated: ${e instanceof Error ? e.message : String(e)}`))
+    }
+    return {
+      deleted: applied?.deleted ?? 0,
+      remaining: remaining.length,
+      keptLive: remaining.filter(id => isSessionLive(ctx, id)).length,
+    }
+  })
+}
+
+/** Run pending deletes immediately when host services are already composed,
+ *  otherwise retry briefly while startup settles. Returns a disposer that
+ *  cancels pending retries if the plugin unloads. */
+function startPendingDeleteRun(ctx) {
+  if (isOfflineFixture(ctx)) return () => {}
+  let cancelled = false
+  let timer = null
+  let attempts = 0
+  const attempt = () => {
+    timer = null
+    if (cancelled) return
+    const pending = readPendingDeletes(resolveDshHome())
+    if (pending.error) {
+      ctx.logger?.warn?.(new Error(`session-consistency: ${pending.error}`))
+      return
+    }
+    if (pending.ids.length === 0) return
+    if (!pendingDeleteHostReady(ctx)) {
+      if (attempts < 60) {
+        attempts += 1
+        timer = setTimeout(attempt, 50)
+      } else {
+        ctx.logger?.warn?.(new Error('session-consistency: pending deletes left for the next start because host services did not become ready'))
+      }
+      return
+    }
+    void processPendingDeletes(ctx).catch((e) => {
+      ctx.logger?.warn?.(new Error(`session-consistency: pending delete run failed: ${e instanceof Error ? e.message : String(e)}`))
+    })
+  }
+  attempt()
+  return () => {
+    cancelled = true
+    if (timer !== null) { clearTimeout(timer); timer = null }
+  }
+}
+
 /** Serialize this process's archive/purge/delete operations so two plugin
  *  requests cannot interleave preview, backup, host sync and unlink steps. */
 let mutationTail = Promise.resolve()
@@ -1016,11 +1238,12 @@ async function loadDoctorLib(root) {
   try {
     const base = path.join(root, 'tools', 'workspace-doctor', 'lib')
     const asUrl = (p) => pathToFileURL(p).href
-    const [disk, dupes, docs, house] = await Promise.all([
+    const [disk, dupes, docs, house, usage] = await Promise.all([
       import(asUrl(path.join(base, 'disk.mjs'))),
       import(asUrl(path.join(base, 'dupes.mjs'))),
       import(asUrl(path.join(base, 'docs.mjs'))),
       import(asUrl(path.join(base, 'housekeeping.mjs'))),
+      import(asUrl(path.join(base, 'usage.mjs'))),
     ])
     lib = {
       scanDisk: disk.scanDisk,
@@ -1031,13 +1254,160 @@ async function loadDoctorLib(root) {
       scanTmp: house.scanTmp,
       buildFindings: house.buildFindings,
       healthScore: house.healthScore,
+      loadUsage: usage.loadUsage,
     }
   } catch { lib = null }
   doctorLibCache.set(root, { lib, at: Date.now() })
   return lib
 }
 
-async function runDoctor(dshDir, { skip = [] } = {}) {
+/** 给 workspace-doctor 的既有 finding 补充稳定的 id 与可执行的修复建议。
+ *  原有 level/area/message 保持原样，旧客户端和健康分口径都不受影响。 */
+function doctorSuggestionForFinding(f) {
+  switch (f?.area) {
+    case 'disk': return '检查遍历失败路径的权限/占用；无需体检的目录可显式跳过，不要为了分数隐藏真实问题。'
+    case 'dupes': return '确认重复文件不是有意保留的多份交付物后，保留一份、先备份再清理其余，并更新引用。'
+    case 'docs': return '逐条修复活文档的失效引用；确属历史快照的，在 docs.mjs 的结构性忽略规则中登记原因，不掩盖真实断链。'
+    case 'backups': return '核对超龄备份是否仍被脚本/文档引用；确认无用且已有回滚方案后再清理。'
+    case 'tmp': return '按约定 tmp/ 可清空；清理前确认没有活跃任务仍依赖其中的文件。'
+    default: return '核对证据后按优先级处理；涉及删除/移动前先备份到 backup/，完成后重新体检。'
+  }
+}
+
+function doctorSummary(checks) {
+  const counts = { ok: 0, info: 0, warn: 0, error: 0 }
+  const areas = {}
+  for (const check of checks) {
+    const level = Object.prototype.hasOwnProperty.call(counts, check.level) ? check.level : 'info'
+    counts[level] += 1
+    const area = String(check.area || 'other')
+    if (!areas[area]) areas[area] = { total: 0, ok: 0, info: 0, warn: 0, error: 0 }
+    areas[area].total += 1
+    areas[area][level] += 1
+  }
+  return { total: checks.length, ...counts, issues: counts.warn + counts.error, areas }
+}
+
+function doctorWorstLevel(checks) {
+  let worst = 'ok'
+  const rank = { ok: 0, info: 1, warn: 2, error: 3 }
+  for (const check of checks) {
+    if ((rank[check.level] ?? 0) > (rank[worst] ?? 0)) worst = check.level
+  }
+  return worst
+}
+
+/** DSH 专项只读体检：会话三处存储、归档/残留/子代理、宿主内存运行时、
+ *  延迟删除队列。全部基于已有只读服务与磁盘报告，不触发清理、归档或删除。 */
+function buildSessionHealth(dshDir, ctx, scan) {
+  const checks = []
+  const push = (id, level, message, suggestion, details) => {
+    checks.push({ id: `session-${id}`, area: 'sessions', level, message, suggestion, ...(details !== undefined ? { details } : {}) })
+  }
+  let report
+  try {
+    report = buildReport(dshDir, {
+      subagentIds: scan?.ids ?? null,
+      subagentScanError: scan?.error ?? null,
+    })
+  } catch (e) {
+    report = { error: e instanceof Error ? e.message : String(e) }
+  }
+  if (report.error) {
+    push('index', 'error', `无法读取会话索引：${report.error}`, '先备份 workspace.json，再检查 JSON 是否损坏；不要绕过宿主内存态手工改写索引。')
+    return { level: 'error', checks, summary: null, error: report.error }
+  }
+  const s = report.summary
+  const sessions = report.sessions
+  const residual = sessions.filter((x) => x.residual)
+  const orphans = sessions.filter((x) => x.status === 'orphan')
+  const cacheMissing = sessions.filter((x) => x.onDisk && !x.inCache)
+  const onDiskBytes = sessions.reduce((n, x) => n + (x.onDisk && typeof x.diskSize === 'number' ? x.diskSize : 0), 0)
+  const residualBytes = residual.reduce((n, x) => n + (typeof x.diskSize === 'number' ? x.diskSize : 0), 0)
+  const orphanBytes = orphans.reduce((n, x) => n + (typeof x.diskSize === 'number' ? x.diskSize : 0), 0)
+  const mib = (n) => `${(n / 1024 ** 2).toFixed(1)} MiB`
+
+  push('index', 'ok', `workspace.json 可解析：共 ${s.total} 个会话（活跃 ${s.active} / 归档 ${s.archived} / 子代理 ${s.subagent}）`, '索引可读；继续结合下方残留、运行时与备份结果判断。')
+
+  if (scan?.error) {
+    push('host-scan', 'warn', `宿主子代理日志头扫描失败：${scan.error}`, '确认 sessionPersistence 服务可用后重试；此状态下不要把未识别会话当作孤儿清理。')
+  }
+
+  if (residual.length > 0) {
+    push('residue', 'warn', `发现 ${residual.length} 个会话残留（纯墓碑 ${s.tombstone} / 陈旧索引 ${s.missing}，日志约 ${mib(residualBytes)}）`, '到「会话」页的「清理残留」先预览再备份清理；不要手工删除 workspace.json 中的条目。', { ids: residual.map((x) => x.id).slice(0, 20), tombstone: s.tombstone, missing: s.missing })
+  } else {
+    push('residue', 'ok', '无会话残留：没有纯墓碑或陈旧索引', '无需处理。')
+  }
+
+  if (orphans.length > 0) {
+    push('orphans', 'warn', `发现 ${orphans.length} 个孤儿会话（有日志/缓存但不在索引中，约 ${mib(orphanBytes)}）`, '先确认不是迁移中的会话或子代理，再到「会话」页勾选「连同孤儿一起清理」；子代理永不参与清理。', { ids: orphans.map((x) => x.id).slice(0, 20) })
+  } else {
+    push('orphans', 'ok', '无孤儿会话（磁盘/缓存与索引一致）', '无需处理。')
+  }
+
+  if (cacheMissing.length > 0) {
+    push('cache', 'info', `${cacheMissing.length} 个磁盘会话缺少元数据缓存（日志完好，DSH 可按需重建）`, '通常无需处理；若该会话已无日志，可在「清理残留」处理对应孤儿缓存。', { ids: cacheMissing.map((x) => x.id).slice(0, 20) })
+  } else {
+    push('cache', 'ok', '磁盘会话均有元数据缓存', '无需处理。')
+  }
+
+  const sessionsSvc = hostService(ctx, 'sessions')
+  const liveIds = new Set()
+  let liveReadable = false
+  if (sessionsSvc && typeof sessionsSvc.list === 'function') {
+    try {
+      for (const live of sessionsSvc.list()) liveIds.add(String(live?.id ?? live?.session?.id ?? live))
+      liveReadable = true
+    } catch { /* fall through to get() probing */ }
+  }
+  if (!liveReadable && sessionsSvc && typeof sessionsSvc.get === 'function') {
+    for (const x of sessions) if (sessionsSvc.get(x.id) !== undefined) liveIds.add(x.id)
+    liveReadable = true
+  }
+  const liveArchived = sessions.filter((x) => x.status === 'archived' && liveIds.has(x.id))
+  if (!liveReadable) {
+    push('runtime', 'info', '未读取到宿主运行时列表（仅完成磁盘一致性检查）', '在运行中的 DSH 宿主里打开本页可获取内存运行时诊断。')
+  } else if (liveArchived.length > 0) {
+    push('runtime', 'warn', `${liveArchived.length} 个已归档会话仍驻留 DSH 内存运行时`, '直接永久删除会被拒绝；在「会话」页删除时登记为下次启动自动删除，或完全退出并重开 DSH 后再删除。', { ids: liveArchived.map((x) => x.id).slice(0, 20), liveCount: liveIds.size })
+  } else {
+    push('runtime', 'ok', `宿主内存中有 ${liveIds.size} 个会话运行时，没有已归档会话驻留`, '无需处理。')
+  }
+
+  const pending = readPendingDeletes(dshDir)
+  if (pending.error) {
+    push('pending', 'warn', `延迟删除队列不可用：${pending.error}`, '先备份并检查 storages/session-consistency-pending-delete.json；损坏时插件不会自动删除任何会话。')
+  } else if (pending.ids.length > 0) {
+    push('pending', 'info', `${pending.ids.length} 个已归档会话等待下次启动自动删除`, '完全退出并重新打开 DSH；插件会在启动时先备份再删除，期间不要恢复这些会话。', { ids: pending.ids.slice(0, 20) })
+  } else {
+    push('pending', 'ok', '没有待执行的延迟删除请求', '无需处理。')
+  }
+
+  if (s.subagent > 0) {
+    push('subagents', 'info', `${s.subagent} 个子代理会话（受保护，不参与清理/归档/永久删除）`, '无需处理；子代理属于父会话的派生记录，不应出现在侧栏索引中。')
+  } else {
+    push('subagents', 'ok', '未发现子代理会话', '无需处理。')
+  }
+
+  return {
+    level: doctorWorstLevel(checks),
+    checks,
+    summary: {
+      ...s,
+      residual: s.tombstone + s.missing,
+      onDiskBytes,
+      residualBytes,
+      orphanBytes,
+      cacheMissing: cacheMissing.length,
+      liveCount: liveReadable ? liveIds.size : null,
+      liveArchived: liveArchived.length,
+      pendingDeletes: pending.error ? null : pending.ids.length,
+    },
+    ...(report.warnings?.length ? { warnings: report.warnings } : {}),
+  }
+}
+
+async function runDoctor(dshDir, { skip = [], ctx = null } = {}) {
+  const startedAt = Date.now()
   const root = resolveWorkspaceRoot(dshDir)
   if (!root) return { error: 'workspace root not found in workspace.json' }
   const lib = await loadDoctorLib(root)
@@ -1045,22 +1415,85 @@ async function runDoctor(dshDir, { skip = [] } = {}) {
     return { error: `workspace-doctor libs not found under ${root}\\tools\\workspace-doctor\\lib (install tools/workspace-doctor in the workspace, or use the CLI doctor command)` }
   }
   const skipAll = [...lib.DEFAULT_SKIP, ...skip]
+  const scanPromise = ctx ? scanHostSubagents(ctx) : Promise.resolve({ ids: null, error: null })
   const disk = await lib.scanDisk(root, { skip: skipAll })
-  const dupes = await lib.findDupes(disk.files, {})
-  const docs = await lib.checkDocs(disk.files, root)
-  const backups = await lib.scanBackups(path.join(root, 'backup'))
-  const tmp = await lib.scanTmp(path.join(root, 'tmp'))
-  const findings = lib.buildFindings({ disk: { ...disk, skip: skipAll }, dupes, docs, backups, tmp })
-  const score = lib.healthScore(findings)
+  const usageFile = fs.existsSync(path.join(dshDir, 'storages', 'usage_panel_plus.json'))
+    ? path.join(dshDir, 'storages', 'usage_panel_plus.json')
+    : path.join(dshDir, 'storages', 'usage_history.json')
+  const [scan, dupes, docs, backups, tmp, rawUsage] = await Promise.all([
+    scanPromise,
+    lib.findDupes(disk.files, {}),
+    lib.checkDocs(disk.files, root),
+    lib.scanBackups(path.join(root, 'backup')),
+    lib.scanTmp(path.join(root, 'tmp')),
+    lib.loadUsage ? lib.loadUsage(usageFile).catch(() => ({ available: false, source: usageFile })) : Promise.resolve({ available: false }),
+  ])
+  const rawFindings = lib.buildFindings({ disk: { ...disk, skip: skipAll }, dupes, docs, backups, tmp })
+  const score = lib.healthScore(rawFindings)
+  const findings = rawFindings.map((f, i) => ({
+    ...f,
+    id: `workspace-${f.area || 'other'}-${i + 1}`,
+    suggestion: doctorSuggestionForFinding(f),
+  }))
+  const sessionHealth = buildSessionHealth(dshDir, ctx, scan)
+  const checks = [...findings, ...sessionHealth.checks]
+  const summary = doctorSummary(checks)
+  const usage = rawUsage && rawUsage.available
+    ? {
+        available: true,
+        source: rawUsage.source,
+        unit: rawUsage.unit,
+        table: rawUsage.table,
+        others: rawUsage.others,
+        grand: rawUsage.grand,
+        activeDays: rawUsage.activeDays,
+        firstDay: rawUsage.firstDay,
+        lastSeen: rawUsage.lastSeen,
+        tokenGoal: rawUsage.tokenGoal,
+        goalPct: rawUsage.goalPct,
+        byModel: (rawUsage.byModel || []).slice(0, 5),
+        byDay: (rawUsage.byDay || []).slice(0, 7),
+      }
+    : { available: false, source: rawUsage?.source || usageFile }
   const { files: _files, ...diskNoFiles } = disk
   void _files
   return {
+    schemaVersion: 2,
+    tool: 'dsh-session-consistency',
+    generatedAt: new Date().toISOString(),
+    durationMs: Date.now() - startedAt,
     workspace: root,
+    workspaceName: path.basename(root),
     score,
+    summary,
     findings,
-    disk: diskNoFiles,
-    dupes: { groups: dupes.groups.slice(0, 20), wastedTotal: dupes.wastedTotal, groupCount: dupes.groups.length },
-    docs: { checkedDocs: docs.checkedDocs, refCount: docs.refs.length, okCount: docs.okCount, broken: docs.broken.slice(0, 30), brokenCount: docs.broken.length },
+    checks,
+    sessionHealth,
+    usage,
+    disk: {
+      ...diskNoFiles,
+      skip: skipAll,
+      byExt: (disk.byExt || []).slice(0, 15),
+      topDirs: (disk.topDirs || []).slice(0, 20),
+      largest: (disk.largest || []).slice(0, 15),
+      errors: (disk.errors || []).slice(0, 20),
+    },
+    dupes: {
+      groups: dupes.groups.slice(0, 20),
+      wastedTotal: dupes.wastedTotal,
+      groupCount: dupes.groups.length,
+      scanned: dupes.scanned,
+      candidates: dupes.candidates,
+    },
+    docs: {
+      checkedDocs: docs.checkedDocs,
+      refCount: docs.refs.length,
+      okCount: docs.okCount,
+      broken: docs.broken.slice(0, 30),
+      brokenCount: docs.broken.length,
+      ignored: (docs.ignored || []).slice(0, 20),
+      ignoredCount: (docs.ignored || []).length,
+    },
     backups,
     tmp,
   }
@@ -1152,7 +1585,12 @@ async function setArchived(ctx, base, ids, hide, stopActivity = false) {
 // ---------- HTTP layer ----------
 
 class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status }
+  constructor(status, message, code, details) {
+    super(message)
+    this.status = status
+    if (code !== undefined) this.code = code
+    if (details !== undefined) this.details = details
+  }
 }
 
 function writeJson(res, value, status = 200) {
@@ -1166,7 +1604,12 @@ function writeError(res, err) {
   // Local-only route: surface the real reason instead of a useless
   // "internal error" banner. Stack traces are never sent.
   const message = err instanceof ApiError ? err.message : (err instanceof Error ? err.message : String(err))
-  writeJson(res, { ok: false, error: { message } }, status)
+  const error = { message }
+  if (err instanceof ApiError) {
+    if (err.code !== undefined) error.code = err.code
+    if (err.details !== undefined) error.details = err.details
+  }
+  writeJson(res, { ok: false, error }, status)
 }
 
 async function readJsonBody(req) {
@@ -1279,7 +1722,7 @@ function buildRoute(ctx) {
         return writeJson(res, { ok: true, value: result })
       }
       if (method === 'GET' && routePath === '/session-consistency/api/doctor') {
-        const report = await runDoctor(dshHome)
+        const report = await runDoctor(dshHome, { ctx })
         if (report.error) throw new ApiError(500, report.error)
         return writeJson(res, { ok: true, value: report })
       }
@@ -1335,6 +1778,10 @@ function buildRoute(ctx) {
         if (ids.length === 0) throw new ApiError(400, 'ids[] required')
         if (ids.length > MAX_BATCH_IDS) throw new ApiError(400, `too many ids (max ${MAX_BATCH_IDS})`)
         const includeUnhidden = body?.includeUnhidden === true
+        const deferLive = body?.deferLive === true
+        if (deferLive && includeUnhidden) {
+          throw new ApiError(400, 'deferLive cannot be combined with includeUnhidden; only archived sessions may be deferred')
+        }
         if (body?.apply !== true) {
           const scan = await scanHostSubagents(ctx)
           requireSubagentScan(scan, 'permanent deletion')
@@ -1353,8 +1800,7 @@ function buildRoute(ctx) {
           if (plan.targets.length === 0) {
             return { deleted: 0, nothingToDo: true, skipped: plan.skipped }
           }
-          const backupDir = resolveBackupDir(dshHome, plan.indexFile)
-          return await applyDelete(plan, backupDir, ctx)
+          return await applyDeleteWithOptions(plan, dshHome, ctx, { deferLive })
         })
         return writeJson(res, { ok: true, value })
       }
@@ -1372,7 +1818,15 @@ export function apply(ctx) {
     const route = buildRoute(ctx)
     return ctx.webServer.register(route)
   }, 'dsh-session-consistency: routes')
+  // Runs before (or as early as possible during) the next client connection so
+  // an archived session that the client would otherwise restore as the current
+  // conversation is still cold when a deferred permanent delete is applied.
+  ctx.effect(() => startPendingDeleteRun(ctx), 'dsh-session-consistency: pending deletes')
 }
 
 /** White-box helpers for unit tests only; not part of the plugin API. */
-export const __internals = { readJsonBody, scanSessionDirs, scanProjcache, buildReport }
+export const __internals = {
+  readJsonBody, scanSessionDirs, scanProjcache, buildReport,
+  readPendingDeletes, processPendingDeletes,
+  runDoctor, buildSessionHealth,
+}

@@ -117,6 +117,7 @@ test('apply() 在假 ctx 上注册三个 slot，且面板可渲染', () => {
   // 假 slots ctx
   const injected = [];
   const registered = [];
+  const registeredDefs = [];
   const ctx = {
     effect(fn) { return () => {}; },
     locale: {
@@ -129,11 +130,17 @@ test('apply() 在假 ctx 上注册三个 slot，且面板可渲染', () => {
     },
     slots: {
       inject(name, install) { injected.push(name); registered.push(install()); },
-      register(opts, comp) { return () => {}; },
+      register(opts, comp) { registeredDefs.push({ opts, comp }); return () => {}; },
     },
   };
   saved.apply(ctx);
   assert.equal(JSON.stringify(injected.slice().sort()), JSON.stringify(['main', 'plugins.bundle.config', 'sidebar.panellist']));
+  const mainDef = registeredDefs.find((d) => d.opts && d.opts.name === 'main');
+  assert.ok(mainDef && typeof mainDef.comp === 'function', '主面板组件已注册');
+  assert.equal(mainDef.opts.inject, undefined, '主面板不再向宿主注入 goBack');
+  const mainTree = mainDef.comp({ goBack: () => {}, t: (k) => k });
+  const mainTreeText = JSON.stringify(mainTree);
+  assert.ok(!mainTreeText.includes('dsm-sm-backRow') && !mainTreeText.includes('dsm-sm-back') && !mainTreeText.includes('‹'), '顶部返回按钮已移除');
 
   // 面板渲染冒烟：loading=true（fetch 挂起）→ loading 分支也带 dsm-sm 类
   panelFactory = saved.SessionConsistencyPanel;

@@ -75,7 +75,7 @@ window.__ModuleLoader__.load({
 			total: "总计",
 			reclaimed: "预计可释放",
 			activeHint: "活跃会话与数据完好的归档会话不受影响",
-			archivedHint: "已归档 {n} 个（侧栏隐藏、数据完好，可用「隐藏中」筛选查看或恢复）",
+			archivedHint: "已归档 {n} 个（侧栏隐藏、数据完好，可用「已归档」筛选查看或恢复）",
 			modified: "修改时间",
 			size: "大小",
 			title: "标题",
@@ -96,6 +96,66 @@ window.__ModuleLoader__.load({
 			doctorBrokenEmpty: "无失效引用",
 			doctorBackups: "备份清单",
 			doctorTmp: "tmp/ 占用",
+			doctorSubtitle: "只读综合诊断：工作区 + DSH 会话与运行态",
+			doctorGeneratedAt: "生成于 {time}",
+			doctorDuration: "耗时 {ms} ms",
+			doctorGradeExcellent: "优秀",
+			doctorGradeGood: "良好",
+			doctorGradeAttention: "需关注",
+			doctorGradeRisk: "风险",
+			doctorChecks: "检查项",
+			doctorOk: "通过",
+			doctorInfo: "提示",
+			doctorWarn: "警告",
+			doctorError: "错误",
+			doctorIssues: "待处理",
+			doctorOnlyIssues: "仅问题",
+			doctorAreaAll: "全部领域",
+			doctorSearch: "搜索检查项或建议…",
+			doctorNoMatches: "没有匹配当前筛选的检查项",
+			doctorCountShown: "显示 {shown} / 共 {total}",
+			doctorLevel_ok: "通过",
+			doctorLevel_info: "提示",
+			doctorLevel_warn: "警告",
+			doctorLevel_error: "错误",
+			doctorArea_disk: "磁盘",
+			doctorArea_dupes: "重复文件",
+			doctorArea_docs: "文档引用",
+			doctorArea_backups: "备份",
+			doctorArea_tmp: "临时文件",
+			doctorArea_sessions: "会话",
+			doctorArea_other: "其他",
+			doctorSuggestions: "建议",
+			doctorSessionTitle: "DSH 会话与运行态",
+			doctorSessionNote: "专项检查独立于工作区健康分；只读，不会修改任何会话数据。",
+			doctorSessionTotal: "会话总数",
+			doctorSessionActive: "活跃",
+			doctorSessionArchived: "已归档",
+			doctorSessionResidual: "残留",
+			doctorSessionOrphan: "孤儿",
+			doctorSessionSubagent: "子代理",
+			doctorSessionLive: "内存运行时",
+			doctorSessionLiveArchived: "归档驻留内存",
+			doctorSessionPending: "待延迟删除",
+			doctorSessionDisk: "日志占用",
+			doctorSessionCacheMissing: "缺缓存",
+			doctorDiskDetail: "磁盘占用详情",
+			doctorTopDirs: "顶层目录",
+			doctorLargest: "最大文件",
+			doctorUsageTitle: "DSH 用量概览",
+			doctorUsageTokens: "累计 Tokens",
+			doctorUsageDays: "活跃天数",
+			doctorUsageLast: "最近使用",
+			doctorUsageTopModel: "最常用模型",
+			doctorUsageGoal: "10 亿 Token 目标",
+			doctorUsageUnavailable: "未找到可用的用量库",
+			doctorBackupsTitle: "备份与临时文件",
+			doctorStaleBackups: "超龄备份",
+			doctorTmpByExt: "tmp/ 构成",
+			doctorDays: "{n} 天",
+			doctorIgnoredRefs: "另有 {n} 条结构性忽略引用（列出但不计分）",
+			ariaDoctorArea: "体检领域筛选",
+			ariaDoctorLevel: "体检等级筛选",
 			files: "{n} 个文件",
 			archive: "归档",
 			unarchive: "恢复",
@@ -105,8 +165,8 @@ window.__ModuleLoader__.load({
 			archivePartial: "{ok} 个成功，{fail} 个失败",
 			archiveActiveConfirm: "归档会让宿主先停止该会话正在运行的工作（stopActivity）。确定归档「{title}」？",
 			noArchiveData: "该会话已无数据，无法归档/恢复",
-			hidden: "隐藏中",
-			hiddenHint: "「隐藏中」= 已归档：GUI 侧栏不显示，数据完好。恢复后重新出现在侧栏。",
+			hidden: "已归档",
+			hiddenHint: "「已归档」筛选列出归档会话：GUI 侧栏不显示，数据完好。恢复后重新出现在侧栏。",
 			filterVisible: "显示中",
 			deleteTitle: "清理归档",
 			deleteHint: "永久删除勾选的归档会话（会话目录 + 元数据缓存 + 索引三处），删除前恒先备份到 workspace/backup/。",
@@ -117,6 +177,9 @@ window.__ModuleLoader__.load({
 			deleteNothingEligible: "选中的会话都不在归档中；先归档才能永久删除，或改用「清理残留」。",
 			deleteDone: "已删除 {n} 个会话（释放 {size}），备份在 {dir}",
 			deleteNothing: "没有勾选任何会话。",
+			deferLiveConfirm: "有 {n} 个归档会话仍被 DSH 运行时占用（刚打开或刚归档，宿主的 live 运行时尚未卸载），当前无法安全删除。是否登记为「下次启动 DSH 时自动删除」？完全退出并重新打开 DSH 后，插件会在会话被重新打开前先备份再永久删除它们。",
+			deferLiveDone: "已登记 {n} 个归档会话：完全退出并重新打开 DSH 后会自动备份并永久删除。",
+			deferLiveDoneAndDeleted: "{deferred} 个归档会话已登记到下次启动自动删除；另有 {deleted} 个已立即删除。",
 			selectAllShown: "全选当前筛选结果",
 			searchHint: "搜索标题或 ID（Ctrl+F）",
 			sortTime: "最近",
@@ -203,7 +266,7 @@ window.__ModuleLoader__.load({
 			total: "total",
 			reclaimed: "reclaimable",
 			activeHint: "Active sessions and archived sessions with intact data are never touched",
-			archivedHint: "{n} archived (hidden from the sidebar, data intact — use the 'hidden' filter to view or restore)",
+			archivedHint: "{n} archived (hidden from the sidebar, data intact — use the 'archived' filter to view or restore)",
 			modified: "modified",
 			size: "size",
 			title: "title",
@@ -224,6 +287,66 @@ window.__ModuleLoader__.load({
 			doctorBrokenEmpty: "No broken refs",
 			doctorBackups: "Backups",
 			doctorTmp: "tmp/ usage",
+			doctorSubtitle: "Read-only diagnosis: workspace + DSH sessions & runtime",
+			doctorGeneratedAt: "Generated {time}",
+			doctorDuration: "{ms} ms",
+			doctorGradeExcellent: "Excellent",
+			doctorGradeGood: "Good",
+			doctorGradeAttention: "Needs attention",
+			doctorGradeRisk: "At risk",
+			doctorChecks: "Checks",
+			doctorOk: "Passed",
+			doctorInfo: "Info",
+			doctorWarn: "Warnings",
+			doctorError: "Errors",
+			doctorIssues: "Issues",
+			doctorOnlyIssues: "Issues only",
+			doctorAreaAll: "All areas",
+			doctorSearch: "Search checks or suggestions…",
+			doctorNoMatches: "No checks match the current filters",
+			doctorCountShown: "Showing {shown} of {total}",
+			doctorLevel_ok: "Passed",
+			doctorLevel_info: "Info",
+			doctorLevel_warn: "Warning",
+			doctorLevel_error: "Error",
+			doctorArea_disk: "Disk",
+			doctorArea_dupes: "Duplicates",
+			doctorArea_docs: "Docs",
+			doctorArea_backups: "Backups",
+			doctorArea_tmp: "Temp",
+			doctorArea_sessions: "Sessions",
+			doctorArea_other: "Other",
+			doctorSuggestions: "Suggestion",
+			doctorSessionTitle: "DSH sessions & runtime",
+			doctorSessionNote: "These checks are separate from the workspace health score; read-only, no session data is changed.",
+			doctorSessionTotal: "Sessions",
+			doctorSessionActive: "Active",
+			doctorSessionArchived: "Archived",
+			doctorSessionResidual: "Residue",
+			doctorSessionOrphan: "Orphans",
+			doctorSessionSubagent: "Subagents",
+			doctorSessionLive: "Live runtimes",
+			doctorSessionLiveArchived: "Archived live",
+			doctorSessionPending: "Pending deletes",
+			doctorSessionDisk: "Log size",
+			doctorSessionCacheMissing: "Cache missing",
+			doctorDiskDetail: "Disk usage details",
+			doctorTopDirs: "Top folders",
+			doctorLargest: "Largest files",
+			doctorUsageTitle: "DSH usage overview",
+			doctorUsageTokens: "Total tokens",
+			doctorUsageDays: "Active days",
+			doctorUsageLast: "Last used",
+			doctorUsageTopModel: "Top model",
+			doctorUsageGoal: "1B token goal",
+			doctorUsageUnavailable: "No usage store available",
+			doctorBackupsTitle: "Backups & temp",
+			doctorStaleBackups: "Stale backups",
+			doctorTmpByExt: "tmp/ by type",
+			doctorDays: "{n}d",
+			doctorIgnoredRefs: "{n} structural ignored refs (listed, not scored)",
+			ariaDoctorArea: "Doctor area filter",
+			ariaDoctorLevel: "Doctor level filter",
 			files: "{n} files",
 			archive: "Archive",
 			unarchive: "Restore",
@@ -233,8 +356,8 @@ window.__ModuleLoader__.load({
 			archivePartial: "{ok} succeeded, {fail} failed",
 			archiveActiveConfirm: "Archiving asks the host to stop this session's running work (stopActivity). Archive \"{title}\"?",
 			noArchiveData: "This session has no data left — cannot archive or restore",
-			hidden: "hidden",
-			hiddenHint: "'hidden' = archived: not shown in the GUI sidebar, data intact. Restore to bring it back.",
+			hidden: "archived",
+			hiddenHint: "The 'archived' filter lists archived sessions: hidden from the GUI sidebar, data intact. Restore to bring one back.",
 			filterVisible: "visible",
 			deleteTitle: "Clean up archive",
 			deleteHint: "Permanently delete checked archived sessions (session dir + metadata cache + index). Always backs up to workspace/backup/ first.",
@@ -245,6 +368,9 @@ window.__ModuleLoader__.load({
 			deleteNothingEligible: "None of the selected sessions is archived; archive them first, or use 'Purge residue'.",
 			deleteDone: "Deleted {n} session(s) ({size}); backup at {dir}",
 			deleteNothing: "Nothing checked.",
+			deferLiveConfirm: "{n} archived session(s) still have a live DSH runtime (just opened or archived; the host keeps the runtime loaded), so they cannot be deleted safely right now. Register them to be deleted automatically on the next DSH start? After you fully quit and reopen DSH, the plugin backs them up and permanently deletes them before the client can reopen the conversation.",
+			deferLiveDone: "Registered {n} archived session(s): fully quit and reopen DSH to back them up and permanently delete them automatically.",
+			deferLiveDoneAndDeleted: "{deferred} archived session(s) registered for deletion on the next start; {deleted} deleted immediately.",
 			selectAllShown: "Select all shown",
 			searchHint: "Search title or ID (Ctrl+F)",
 			sortTime: "Recent",
@@ -308,8 +434,6 @@ window.__ModuleLoader__.load({
 			// 容器与滚动
 			".dsm-sm-scrollPage{box-sizing:border-box;height:100%;min-height:0;overflow:auto;overscroll-behavior:contain}",
 			".dsm-sm-scrollInner{max-width:880px;margin:0 auto;padding:16px 20px 56px}",
-			".dsm-sm-backRow{margin-bottom:14px;display:flex}",
-			".dsm-sm-back{align-items:center;gap:6px;display:inline-flex;color:var(--dsw-alias-label-secondary)}",
 			".dsm-sm-page{box-sizing:border-box;color:var(--dsw-alias-label-primary);flex-direction:column;gap:20px;min-width:0;padding:0 0 24px;display:flex;font-size:13px;line-height:1.6}",
 			// 顶部工具栏（标签切换 + 全局操作）
 			".dsm-sm_toolbar{flex-wrap:wrap;align-items:center;gap:8px;display:flex}",
@@ -393,6 +517,19 @@ window.__ModuleLoader__.load({
 			".dsm-sm_barWrap{background:var(--dsw-alias-border-l2);border-radius:4px;height:7px;min-width:100px;flex:1 1 auto;overflow:hidden}",
 			".dsm-sm_barFill{background:linear-gradient(90deg,var(--dsw-provider-1,#6da9b4),var(--dsw-chart-4,#bb94f6));height:100%;transition:width .3s var(--ds-ease-in-out,ease)}",
 			".dsm-sm_barRow{display:flex;align-items:center;gap:8px;min-width:0;flex:1}",
+			// 体检 v2
+			".dsm-sm_doctorMeta{display:flex;flex-wrap:wrap;align-items:center;gap:8px;color:var(--dsw-alias-label-tertiary);font-size:12px}",
+			".dsm-sm_doctorFilters{display:flex;flex-wrap:wrap;align-items:center;gap:8px}",
+			".dsm-sm_select{box-sizing:border-box;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:7px;color:var(--dsw-alias-label-primary);padding:5px 8px;font-size:12.5px;font-family:inherit;outline:none}",
+			".dsm-sm_select:focus{border-color:var(--dsw-alias-label-tertiary)}",
+			".dsm-sm_doctorCheck{align-items:flex-start}",
+			".dsm-sm_wrapTitle{white-space:normal;overflow:visible;word-break:break-word}",
+			".dsm-sm_wrapSub{white-space:normal;overflow:visible;word-break:break-word;line-height:1.45}",
+			".dsm-sm_mono{font-family:ui-monospace,Consolas,monospace}",
+			".dsm-sm_doctorGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}",
+			".dsm-sm_doctorCol{display:flex;flex-direction:column;gap:6px;min-width:0}",
+			".dsm-sm_subTitle{margin:0;font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary)}",
+			".dsm-sm_doctorNote{border:1px solid var(--dsw-alias-border-l1);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#6da9b4) 7%,var(--dsw-alias-bg-layer-1));border-radius:9px;padding:8px 11px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.5}",
 			// 提示词 textarea
 			".dsm-sm_promptText{box-sizing:border-box;width:100%;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:8px;color:var(--dsw-alias-label-primary);padding:10px 12px;font-size:12px;line-height:1.5;font-family:ui-monospace,Consolas,monospace;resize:vertical;outline:none}",
 			".dsm-sm_promptText:focus{border-color:var(--dsw-alias-label-tertiary)}",
@@ -442,6 +579,13 @@ window.__ModuleLoader__.load({
 			if (n == null || isNaN(n)) return "-";
 			return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 		}
+		function fmtTokens(n) {
+			if (n == null || isNaN(n)) return "-";
+			if (n >= 1e9) return (n / 1e9).toFixed(2) + "B";
+			if (n >= 1e6) return (n / 1e6).toFixed(1) + "M";
+			if (n >= 1e3) return (n / 1e3).toFixed(1) + "K";
+			return fmtInt(n);
+		}
 		function fill(tpl, vars) {
 			return String(tpl).replace(/\{(\w+)\}/g, function (_, k) { return vars[k] != null ? String(vars[k]) : "{" + k + "}"; });
 		}
@@ -468,7 +612,13 @@ window.__ModuleLoader__.load({
 					var j = null;
 					try { j = text ? JSON.parse(text) : null; }
 					catch { throw new Error("invalid JSON response (HTTP " + r.status + ")"); }
-					if (!j || !j.ok) throw new Error((j && j.error && j.error.message) || ("HTTP " + r.status));
+					if (!j || !j.ok) {
+						var err = new Error((j && j.error && j.error.message) || ("HTTP " + r.status));
+						err.status = r.status;
+						if (j && j.error && j.error.code != null) err.code = j.error.code;
+						if (j && j.error && j.error.details != null) err.details = j.error.details;
+						throw err;
+					}
 					return j.value;
 				});
 			}).catch(function (e) {
@@ -519,13 +669,67 @@ window.__ModuleLoader__.load({
 			if (!r || typeof r !== "object") return "";
 			var out = [];
 			out.push("【背景】请修复一个 DSH 工作区（Windows）的体检问题。工作区根：" + (r.workspace || "（当前目录）"));
-			out.push("【约定】删除/移动前必须先备份到 `backup/`；`tmp/` 可清空；中文文件名脚本统一 UTF-8；完成后重跑体检验证。");
-			if (r.score != null) out.push("【健康分】" + r.score + " / 100");
-			if (Array.isArray(r.findings) && r.findings.length) {
-				out.push("【findings】");
-				for (const f of r.findings) out.push("- [" + String(f.level || "").toUpperCase() + "] " + (f.area || "") + ": " + (f.message || ""));
+			out.push("【约定】删除/移动前必须先备份到 `backup/`；`tmp/` 可清空；中文文件名脚本统一 UTF-8；不要绕过 DSH 宿主内存态手工改写会话索引或直接删会话文件；完成后重跑体检验证。");
+			if (r.score != null) {
+				var scoreLine = "【健康分】" + r.score + " / 100";
+				if (r.summary && r.summary.total != null) {
+					scoreLine += "（共 " + r.summary.total + " 项：通过 " + (r.summary.ok || 0) + " / 提示 " + (r.summary.info || 0) + " / 警告 " + (r.summary.warn || 0) + " / 错误 " + (r.summary.error || 0) + "）";
+				}
+				out.push(scoreLine);
 			}
-			if (r.disk && r.disk.totalBytes != null) out.push("【磁盘】" + fmtBytes(r.disk.totalBytes) + "（" + (r.disk.totalFiles || 0) + " 个文件）");
+			var checks = [];
+			if (Array.isArray(r.checks) && r.checks.length) checks = r.checks.slice();
+			else {
+				if (Array.isArray(r.findings)) checks = checks.concat(r.findings);
+				if (r.sessionHealth && Array.isArray(r.sessionHealth.checks)) checks = checks.concat(r.sessionHealth.checks);
+			}
+			var issues = checks.filter(function (c) { return c && (c.level === "warn" || c.level === "error"); });
+			var infos = checks.filter(function (c) { return c && c.level === "info"; });
+			var oks = checks.filter(function (c) { return c && c.level === "ok"; });
+			if (issues.length) {
+				out.push("【优先处理：警告/错误】");
+				for (var i = 0; i < issues.length; i++) {
+					var c = issues[i];
+					var line = "- [" + String(c.level || "").toUpperCase() + "][" + (c.area || "other") + "] " + (c.message || "");
+					if (c.suggestion) line += "\n  建议：" + c.suggestion;
+					if (c.details && Array.isArray(c.details.ids) && c.details.ids.length) line += "\n  ID：" + c.details.ids.join(", ");
+					out.push(line);
+				}
+			} else out.push("【优先处理：警告/错误】无");
+			if (infos.length) {
+				out.push("【提示项】");
+				for (var j = 0; j < infos.length; j++) {
+					var ci = infos[j];
+					var infoLine = "- [" + (ci.area || "other") + "] " + (ci.message || "");
+					if (ci.suggestion) infoLine += "\n  建议：" + ci.suggestion;
+					out.push(infoLine);
+				}
+			}
+			if (oks.length) out.push("【通过项】" + oks.length + " 项通过（无需处理）");
+			if (r.sessionHealth && r.sessionHealth.summary) {
+				var sh = r.sessionHealth.summary;
+				out.push("【会话健康】" + String(r.sessionHealth.level || "ok").toUpperCase()
+					+ "；会话 " + (sh.total != null ? sh.total : "-")
+					+ "（活跃 " + (sh.active != null ? sh.active : "-")
+					+ " / 已归档 " + (sh.archived != null ? sh.archived : "-")
+					+ " / 残留 " + (sh.residual != null ? sh.residual : ((sh.tombstone || 0) + (sh.missing || 0)))
+					+ " / 孤儿 " + (sh.orphan != null ? sh.orphan : "-")
+					+ " / 子代理 " + (sh.subagent != null ? sh.subagent : "-") + "）"
+					+ "；内存运行时 " + (sh.liveCount != null ? sh.liveCount : "未知")
+					+ "（已归档驻留 " + (sh.liveArchived != null ? sh.liveArchived : "-") + "）"
+					+ "；待延迟删除 " + (sh.pendingDeletes != null ? sh.pendingDeletes : "-")
+					+ "；日志占用 " + fmtBytes(sh.onDiskBytes || 0));
+			}
+			if (r.disk && r.disk.totalBytes != null) {
+				out.push("【磁盘】" + fmtBytes(r.disk.totalBytes) + "（" + (r.disk.totalFiles || 0) + " 个文件）");
+				if (Array.isArray(r.disk.topDirs) && r.disk.topDirs.length) {
+					out.push("  顶层目录 Top：" + r.disk.topDirs.slice(0, 5).map(function (d) { return d.dir + " " + fmtBytes(d.bytes); }).join("；"));
+				}
+				if (Array.isArray(r.disk.largest) && r.disk.largest.length) {
+					out.push("  最大文件 Top：" + r.disk.largest.slice(0, 5).map(function (f) { return f.rel + " " + fmtBytes(f.size); }).join("；"));
+				}
+				if (Array.isArray(r.disk.errors) && r.disk.errors.length) out.push("  遍历错误：" + r.disk.errors.length + " 个路径（权限/占用）");
+			}
 			if (r.dupes && r.dupes.groupCount > 0) {
 				out.push("【重复文件】" + r.dupes.groupCount + " 组，可释放 " + fmtBytes(r.dupes.wastedTotal || 0) + "：");
 				for (const g of (r.dupes.groups || []).slice(0, 20)) out.push("- " + g.count + "× " + fmtBytes(g.size) + "： " + (g.files || []).join(" 与 "));
@@ -534,12 +738,25 @@ window.__ModuleLoader__.load({
 				out.push("【失效路径引用】" + r.docs.brokenCount + " 条：");
 				for (const b of (r.docs.broken || []).slice(0, 30)) out.push("- " + b.ref + "  ←  " + b.doc);
 			}
+			if (r.docs && r.docs.ignoredCount > 0) out.push("【结构性忽略引用】" + r.docs.ignoredCount + " 条（列出但不计分，不要为了分数掩盖真实断链）");
 			if (r.backups && r.backups.exists) {
 				out.push("【备份清单】");
 				for (const e of (r.backups.entries || []).slice(0, 20)) out.push("- " + (e.name || e) + (e.bytes ? "  " + fmtBytes(e.bytes) : ""));
+				if (Array.isArray(r.backups.stale) && r.backups.stale.length) {
+					out.push("【超龄备份】" + r.backups.stale.length + " 项超过 30 天未更新：" + r.backups.stale.slice(0, 10).map(function (e) { return e.name + "（" + (e.daysOld != null ? e.daysOld : "?") + " 天）"; }).join("；"));
+				}
 			}
-			if (r.tmp) out.push("【tmp/】" + fmtBytes(r.tmp.bytes) + "（" + (r.tmp.files || 0) + " 个文件，可清空）");
-			out.push("【要求】先列修复计划（带优先级）并解释每一步的风险（特别是不可恢复操作）；等我确认后再动手。若有工作区特定的约定（如索引一致性、锁具占用），请指出来再执行。");
+			if (r.tmp) {
+				out.push("【tmp/】" + fmtBytes(r.tmp.bytes) + "（" + (r.tmp.files || 0) + " 个文件，可清空）");
+				if (Array.isArray(r.tmp.byExt) && r.tmp.byExt.length) out.push("  构成 Top：" + r.tmp.byExt.slice(0, 5).map(function (x) { return x.ext + " " + fmtBytes(x.bytes); }).join("；"));
+			}
+			if (r.usage && r.usage.available && r.usage.grand) {
+				out.push("【DSH 用量】累计 " + fmtTokens(r.usage.grand.tokens) + " tokens（" + (r.usage.grand.requests || 0) + " 次请求 / " + (r.usage.activeDays || 0) + " 个活跃日）；主表 " + (r.usage.table || "-"));
+				if (Array.isArray(r.usage.byModel) && r.usage.byModel.length) {
+					out.push("  模型 Top：" + r.usage.byModel.slice(0, 3).map(function (m) { return (m.provider || "?") + "/" + (m.model || "?") + " " + fmtTokens(m.tokens); }).join("；"));
+				}
+			}
+			out.push("【要求】先列修复计划（按优先级：错误/警告 → 提示项 → 空间优化），逐项引用报告中的路径/ID/证据并解释每一步的风险（特别是不可恢复操作）；删除/移动/清理前必须先备份，会话相关操作不要手工删文件或绕过宿主内存态，优先使用 dsh-session-consistency 的归档/清理/延迟删除能力；完成后重跑体检验证。等我确认后再动手。若有工作区特定的约定（如索引一致性、锁具占用），请指出来再执行。");
 			return out.join("\n");
 		}
 
@@ -569,6 +786,9 @@ window.__ModuleLoader__.load({
 			var reportPair = React.useState(null);
 			var promptPair = React.useState("");
 			var copyPair = React.useState(null);
+			var levelFilterPair = React.useState("all");
+			var areaFilterPair = React.useState("all");
+			var queryPair = React.useState("");
 			var seqPair = React.useState(function () { return { n: 0 }; });
 			var seq = seqPair[0];
 			var loading = loadingPair[0], setLoading = loadingPair[1];
@@ -576,6 +796,9 @@ window.__ModuleLoader__.load({
 			var report = reportPair[0], setReport = reportPair[1];
 			var prompt = promptPair[0], setPrompt = promptPair[1];
 			var copyMsg = copyPair[0], setCopyMsg = copyPair[1];
+			var levelFilter = levelFilterPair[0], setLevelFilter = levelFilterPair[1];
+			var areaFilter = areaFilterPair[0], setAreaFilter = areaFilterPair[1];
+			var query = queryPair[0], setQuery = queryPair[1];
 
 			var load = React.useCallback(function () {
 				setLoading(true); setError(null);
@@ -616,31 +839,245 @@ window.__ModuleLoader__.load({
 					React.createElement(Button, { size: "sm", variant: "primary", onClick: load }, L("retry"))),
 				doctorLibHint && React.createElement("div", { className: "dsm-sm_foot" }, L("doctorUnavailable")));
 
-			var tone = report.score >= 90 ? "dsm-sm_bActive" : report.score >= 75 ? "dsm-sm_bActive" : report.score >= 60 ? "dsm-sm_bWarn" : "dsm-sm_bError";
+			var disk = report.disk || { totalBytes: 0, totalFiles: 0 };
 			var dupes = report.dupes || { groups: [], groupCount: 0, wastedTotal: 0 };
-			var docs = report.docs || { broken: [], brokenCount: 0 };
+			var docs = report.docs || { broken: [], brokenCount: 0, ignoredCount: 0 };
+			var backups = report.backups || { exists: false, entries: [], stale: [] };
+			var tmp = report.tmp || { exists: false, bytes: 0, files: 0, byExt: [] };
+			var scoreNum = typeof report.score === "number" ? report.score : 0;
+			var gradeKey = scoreNum >= 90 ? "doctorGradeExcellent" : scoreNum >= 75 ? "doctorGradeGood" : scoreNum >= 60 ? "doctorGradeAttention" : "doctorGradeRisk";
+			var grade = L(gradeKey);
+			var tone = scoreNum >= 90 ? "dsm-sm_bActive" : scoreNum >= 75 ? "dsm-sm_bActive" : scoreNum >= 60 ? "dsm-sm_bWarn" : "dsm-sm_bError";
+			var levelLabel = function (level) {
+				var key = "doctorLevel_" + String(level || "info");
+				var v = L(key);
+				return v === key ? String(level || "") : v;
+			};
+			var areaLabel = function (area) {
+				var a = String(area || "other");
+				var key = "doctorArea_" + a;
+				var v = L(key);
+				return v === key ? a : v;
+			};
+
+			var checks = [];
+			if (Array.isArray(report.checks) && report.checks.length) checks = report.checks.slice();
+			else {
+				if (Array.isArray(report.findings)) {
+					checks = checks.concat(report.findings.map(function (f, i) {
+						return {
+							id: f.id || ("finding-" + (i + 1)), area: f.area, level: f.level, message: f.message,
+							suggestion: f.suggestion, details: f.details,
+						};
+					}));
+				}
+				if (report.sessionHealth && Array.isArray(report.sessionHealth.checks)) checks = checks.concat(report.sessionHealth.checks);
+			}
+			var levelCounts = { ok: 0, info: 0, warn: 0, error: 0 };
+			var areaList = [];
+			for (var ci = 0; ci < checks.length; ci++) {
+				var lv = checks[ci] && checks[ci].level;
+				if (lv === "ok" || lv === "info" || lv === "warn" || lv === "error") levelCounts[lv] += 1;
+				var ar = String((checks[ci] && checks[ci].area) || "other");
+				if (areaList.indexOf(ar) === -1) areaList.push(ar);
+			}
+			var effectiveArea = areaFilter !== "all" && areaList.indexOf(areaFilter) === -1 ? "all" : areaFilter;
+			var q = String(query || "").trim().toLowerCase();
+			var filtered = checks.filter(function (c) {
+				var lvl = c && c.level;
+				if (levelFilter === "issues") { if (lvl !== "warn" && lvl !== "error") return false; }
+				else if (levelFilter !== "all" && lvl !== levelFilter) return false;
+				var a = String((c && c.area) || "other");
+				if (effectiveArea !== "all" && a !== effectiveArea) return false;
+				if (q) {
+					var ids = c && c.details && Array.isArray(c.details.ids) ? c.details.ids.join(" ") : "";
+					var hay = String((c && c.message) || "") + " " + String((c && c.suggestion) || "") + " " + a + " " + areaLabel(a) + " " + ids;
+					if (hay.toLowerCase().indexOf(q) === -1) return false;
+				}
+				return true;
+			});
+			var hasActiveFilters = levelFilter !== "all" || effectiveArea !== "all" || q !== "";
+			var clearDoctorFilters = function () { setLevelFilter("all"); setAreaFilter("all"); setQuery(""); };
+			var levelFilters = [
+				["all", L("filterAll"), checks.length],
+				["issues", L("doctorOnlyIssues"), levelCounts.warn + levelCounts.error],
+				["ok", L("doctorOk"), levelCounts.ok],
+				["info", L("doctorInfo"), levelCounts.info],
+				["warn", L("doctorWarn"), levelCounts.warn],
+				["error", L("doctorError"), levelCounts.error],
+			];
+			var stat = function (label, value) {
+				return React.createElement("div", { className: "dsm-sm_stat" },
+					React.createElement("div", { className: "dsm-sm_statLabel" }, label),
+					React.createElement("div", { className: "dsm-sm_statValue" }, value));
+			};
+			var metaBits = [];
+			if (report.generatedAt) {
+				var ts = new Date(report.generatedAt).getTime();
+				if (!isNaN(ts)) metaBits.push(fill(L("doctorGeneratedAt"), { time: fmtDate(ts) }));
+			}
+			if (report.durationMs != null && !isNaN(report.durationMs)) metaBits.push(fill(L("doctorDuration"), { ms: Math.round(report.durationMs) }));
+			var hasOpenItems = checks.some(function (c) { return c && c.level && c.level !== "ok"; });
+
+			var sessionSection = null;
+			if (report.sessionHealth && report.sessionHealth.summary) {
+				var sh = report.sessionHealth.summary;
+				sessionSection = React.createElement("section", { className: "dsm-sm_section" },
+					React.createElement("div", { className: "dsm-sm_sectionHead" },
+						React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorSessionTitle")),
+						React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_TONE[report.sessionHealth.level] || "dsm-sm_bMuted") }, levelLabel(report.sessionHealth.level || "ok"))),
+					React.createElement("div", { className: "dsm-sm_doctorNote" }, L("doctorSessionNote")),
+					React.createElement("div", { className: "dsm-sm_stats" },
+						stat(L("doctorSessionTotal"), fmtInt(sh.total)),
+						stat(L("doctorSessionActive"), fmtInt(sh.active)),
+						stat(L("doctorSessionArchived"), fmtInt(sh.archived)),
+						stat(L("doctorSessionResidual"), fmtInt(sh.residual != null ? sh.residual : (sh.tombstone || 0) + (sh.missing || 0))),
+						stat(L("doctorSessionOrphan"), fmtInt(sh.orphan)),
+						stat(L("doctorSessionSubagent"), fmtInt(sh.subagent)),
+						stat(L("doctorSessionLive"), sh.liveCount == null ? "-" : fmtInt(sh.liveCount)),
+						stat(L("doctorSessionLiveArchived"), fmtInt(sh.liveArchived || 0)),
+						stat(L("doctorSessionPending"), sh.pendingDeletes == null ? "-" : fmtInt(sh.pendingDeletes)),
+						stat(L("doctorSessionDisk"), fmtBytes(sh.onDiskBytes || 0)),
+						stat(L("doctorSessionCacheMissing"), fmtInt(sh.cacheMissing || 0))));
+			}
+
+			var diskDetail = null;
+			if ((Array.isArray(disk.topDirs) && disk.topDirs.length) || (Array.isArray(disk.largest) && disk.largest.length)) {
+				diskDetail = React.createElement("section", { className: "dsm-sm_section" },
+					React.createElement("div", { className: "dsm-sm_sectionHead" },
+						React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorDiskDetail"))),
+					React.createElement("div", { className: "dsm-sm_doctorGrid" },
+						Array.isArray(disk.topDirs) && disk.topDirs.length > 0 && React.createElement("div", { className: "dsm-sm_doctorCol" },
+							React.createElement("h4", { className: "dsm-sm_subTitle" }, L("doctorTopDirs")),
+							React.createElement("div", { className: "dsm-sm_list" }, disk.topDirs.slice(0, 6).map(function (d, i) {
+								return React.createElement("div", { key: i, className: "dsm-sm_row" },
+									React.createElement("div", { className: "dsm-sm_rowMain" }, React.createElement("div", { className: "dsm-sm_rowTitle" }, d.dir)),
+									React.createElement("div", { className: "dsm-sm_rowValues" },
+										React.createElement("span", { className: "dsm-sm_rowNum" }, fmtBytes(d.bytes)),
+										React.createElement("span", { className: "dsm-sm_rowNumSub" }, fill(L("files"), { n: fmtInt(d.files || 0) }))));
+							}))),
+						Array.isArray(disk.largest) && disk.largest.length > 0 && React.createElement("div", { className: "dsm-sm_doctorCol" },
+							React.createElement("h4", { className: "dsm-sm_subTitle" }, L("doctorLargest")),
+							React.createElement("div", { className: "dsm-sm_list" }, disk.largest.slice(0, 6).map(function (f, i) {
+								return React.createElement("div", { key: i, className: "dsm-sm_row" },
+									React.createElement("div", { className: "dsm-sm_rowMain" }, React.createElement("div", { className: "dsm-sm_rowTitle" }, f.rel)),
+									React.createElement("div", { className: "dsm-sm_rowValues" }, React.createElement("span", { className: "dsm-sm_rowNum" }, fmtBytes(f.size))));
+							})))));
+			}
+
+			var usageSection = null;
+			if (report.usage) {
+				var u = report.usage;
+				usageSection = React.createElement("section", { className: "dsm-sm_section" },
+					React.createElement("div", { className: "dsm-sm_sectionHead" },
+						React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorUsageTitle"))),
+					!u.available
+						? React.createElement("div", { className: "dsm-sm_empty" }, L("doctorUsageUnavailable"))
+						: React.createElement("div", null,
+							React.createElement("div", { className: "dsm-sm_stats" },
+								stat(L("doctorUsageTokens"), u.grand ? fmtTokens(u.grand.tokens) : "-"),
+								stat(L("doctorUsageDays"), fmtInt(u.activeDays || 0)),
+								stat(L("doctorUsageLast"), u.lastSeen ? fmtDate(u.lastSeen) : "-"),
+								stat(L("doctorUsageTopModel"), u.byModel && u.byModel[0] ? String(u.byModel[0].model || u.byModel[0].provider || "-") : "-"),
+								stat(L("doctorUsageGoal"), u.goalPct != null ? (u.goalPct * 100).toFixed(1) + "%" : "-")),
+							u.byModel && u.byModel.length > 0 && React.createElement("div", { className: "dsm-sm_list" }, u.byModel.slice(0, 3).map(function (m, i) {
+								return React.createElement("div", { key: i, className: "dsm-sm_row" },
+									React.createElement("div", { className: "dsm-sm_rowMain" },
+										React.createElement("div", { className: "dsm-sm_rowTitle" }, (m.provider || "?") + " / " + (m.model || "?")),
+										React.createElement("div", { className: "dsm-sm_rowSub" }, fmtInt(m.requests || 0) + " req · " + fmtInt(m.turns || 0) + " turns")),
+									React.createElement("div", { className: "dsm-sm_rowValues" }, React.createElement("span", { className: "dsm-sm_rowNum" }, fmtTokens(m.tokens))));
+							}))));
+			}
+
+			var staleBackups = Array.isArray(backups.stale) ? backups.stale : [];
+			var tmpExt = Array.isArray(tmp.byExt) ? tmp.byExt : [];
+			var backupTmpSection = (staleBackups.length > 0 || tmpExt.length > 0)
+				? React.createElement("section", { className: "dsm-sm_section" },
+					React.createElement("div", { className: "dsm-sm_sectionHead" },
+						React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorBackupsTitle"))),
+					React.createElement("div", { className: "dsm-sm_doctorGrid" },
+						staleBackups.length > 0 && React.createElement("div", { className: "dsm-sm_doctorCol" },
+							React.createElement("h4", { className: "dsm-sm_subTitle" }, L("doctorStaleBackups")),
+							React.createElement("div", { className: "dsm-sm_list" }, staleBackups.slice(0, 6).map(function (b, i) {
+								return React.createElement("div", { key: i, className: "dsm-sm_row" },
+									React.createElement("div", { className: "dsm-sm_rowMain" },
+										React.createElement("div", { className: "dsm-sm_rowTitle" }, b.name),
+										React.createElement("div", { className: "dsm-sm_rowSub" }, fill(L("doctorDays"), { n: b.daysOld != null ? b.daysOld : "?" }))),
+									React.createElement("div", { className: "dsm-sm_rowValues" }, React.createElement("span", { className: "dsm-sm_rowNum" }, fmtBytes(b.bytes || 0))));
+							}))),
+						tmpExt.length > 0 && React.createElement("div", { className: "dsm-sm_doctorCol" },
+							React.createElement("h4", { className: "dsm-sm_subTitle" }, L("doctorTmpByExt")),
+							React.createElement("div", { className: "dsm-sm_list" }, tmpExt.slice(0, 6).map(function (x, i) {
+								return React.createElement("div", { key: i, className: "dsm-sm_row" },
+									React.createElement("div", { className: "dsm-sm_rowMain" }, React.createElement("div", { className: "dsm-sm_rowTitle dsm-sm_mono" }, x.ext)),
+									React.createElement("div", { className: "dsm-sm_rowValues" },
+										React.createElement("span", { className: "dsm-sm_rowNum" }, fmtBytes(x.bytes || 0)),
+										React.createElement("span", { className: "dsm-sm_rowNumSub" }, fill(L("files"), { n: fmtInt(x.count || 0) }))));
+							})))))
+				: null;
+
 			return React.createElement("div", { className: "dsm-sm_section" },
+				React.createElement("div", { className: "dsm-sm_doctorMeta" },
+					React.createElement("span", null, L("doctorSubtitle")),
+					metaBits.map(function (b, i) { return React.createElement("span", { key: i }, "· " + b); })),
 				// 分数卡 + 概览卡
 				React.createElement("div", { className: "dsm-sm_cards" },
-					Card(L("doctorScore"), String(report.score) + " / 100", report.workspace),
-					Card(L("doctorDisk"), fmtBytes(report.disk.totalBytes), fill(L("files"), { n: fmtInt(report.disk.totalFiles) })),
+					Card(L("doctorScore"), String(report.score) + " / 100", grade + (report.workspace ? " · " + report.workspace : "")),
+					Card(L("doctorDisk"), fmtBytes(disk.totalBytes), fill(L("files"), { n: fmtInt(disk.totalFiles) })),
 					Card(L("doctorDupes"), String(dupes.groupCount), dupes.wastedTotal ? fmtBytes(dupes.wastedTotal) : null),
 					Card(L("doctorBroken"), String(docs.brokenCount), docs.refCount != null ? (docs.refCount - docs.brokenCount) + " / " + docs.refCount : null),
-					report.tmp && Card(L("doctorTmp"), fmtBytes(report.tmp.bytes), report.tmp.files != null ? fill(L("files"), { n: fmtInt(report.tmp.files) }) : null),
-					report.backups && report.backups.exists && Card(L("doctorBackups"), String(report.backups.entries.length), fmtBytes(report.backups.totalBytes))),
-				// findings 列表
+					tmp && Card(L("doctorTmp"), fmtBytes(tmp.bytes), tmp.files != null ? fill(L("files"), { n: fmtInt(tmp.files) }) : null),
+					backups && backups.exists && Card(L("doctorBackups"), String((backups.entries || []).length), fmtBytes(backups.totalBytes))),
+				// 体检概览统计条
+				React.createElement("div", { className: "dsm-sm_stats", role: "group", "aria-label": L("doctorChecks") },
+					stat(L("doctorChecks"), fmtInt(checks.length)),
+					stat(L("doctorOk"), fmtInt(levelCounts.ok)),
+					stat(L("doctorInfo"), fmtInt(levelCounts.info)),
+					stat(L("doctorWarn"), fmtInt(levelCounts.warn)),
+					stat(L("doctorError"), fmtInt(levelCounts.error)),
+					stat(L("doctorIssues"), fmtInt(levelCounts.warn + levelCounts.error))),
+				sessionSection,
+				// 统一检查项（工作区 findings + 会话专项），可筛选
 				React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" },
 						React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorFindings")),
 						React.createElement(Button, { size: "sm", variant: "ghost", onClick: load }, L("refresh"))),
-					React.createElement("div", { className: "dsm-sm_list" }, report.findings.map(function (f, i) {
-						return React.createElement("div", { key: i, className: "dsm-sm_row" },
-							React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_TONE[f.level] || "dsm-sm_bMuted") }, f.level),
-							React.createElement("div", { className: "dsm-sm_rowMain" },
-								React.createElement("div", { className: "dsm-sm_rowTitle" }, f.message)),
-							React.createElement("div", { className: "dsm-sm_rowValues" },
-								React.createElement("span", { className: "dsm-sm_rowNumSub" }, f.area)));
-					}))),
+					React.createElement("div", { className: "dsm-sm_doctorFilters" },
+						React.createElement("div", { className: "dsm-sm_group", role: "group", "aria-label": L("ariaDoctorLevel") },
+							levelFilters.map(function (f) {
+								return React.createElement(Button, {
+									key: f[0], size: "sm", variant: "ghost",
+									className: clsx("dsm-sm_segItem", levelFilter === f[0] && "dsm-sm_segActive"),
+									"aria-pressed": levelFilter === f[0],
+									onClick: function () { setLevelFilter(f[0]); },
+								}, f[1] + " (" + f[2] + ")");
+							})),
+						React.createElement("select", {
+							className: "dsm-sm_select", "aria-label": L("ariaDoctorArea"), value: effectiveArea,
+							onChange: function (e) { setAreaFilter(e && e.target ? e.target.value : "all"); },
+						},
+							React.createElement("option", { value: "all" }, L("doctorAreaAll")),
+							areaList.map(function (a) { return React.createElement("option", { key: a, value: a }, areaLabel(a)); })),
+						React.createElement("input", {
+							type: "search", className: "dsm-sm_search", "aria-label": L("doctorSearch"),
+							placeholder: L("doctorSearch"), value: query,
+							onChange: function (e) { setQuery(e && e.target ? e.target.value : ""); },
+						}),
+						hasActiveFilters && React.createElement(Button, { size: "sm", variant: "ghost", onClick: clearDoctorFilters }, L("clearFilters"))),
+					React.createElement("div", { className: "dsm-sm_foot" }, fill(L("doctorCountShown"), { shown: filtered.length, total: checks.length })),
+					filtered.length === 0
+						? React.createElement("div", { className: "dsm-sm_empty" }, checks.length === 0 ? L("doctorNoMatches") : (hasActiveFilters ? L("doctorNoMatches") : L("doctorNoMatches")))
+						: React.createElement("div", { className: "dsm-sm_list" }, filtered.map(function (c, i) {
+							return React.createElement("div", { key: c.id || i, className: "dsm-sm_row dsm-sm_doctorCheck" },
+								React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_TONE[c.level] || "dsm-sm_bMuted") }, levelLabel(c.level)),
+								React.createElement("div", { className: "dsm-sm_rowMain" },
+									React.createElement("div", { className: "dsm-sm_rowTitle dsm-sm_wrapTitle" }, c.message || ""),
+									c.suggestion && React.createElement("div", { className: "dsm-sm_rowSub dsm-sm_wrapSub" }, L("doctorSuggestions") + "：" + c.suggestion),
+									c.details && Array.isArray(c.details.ids) && c.details.ids.length > 0 && React.createElement("div", { className: "dsm-sm_foot dsm-sm_mono" }, c.details.ids.slice(0, 3).join(", ") + (c.details.ids.length > 3 ? " …" : ""))),
+								React.createElement("div", { className: "dsm-sm_rowValues" },
+									React.createElement("span", { className: "dsm-sm_badge dsm-sm_bMuted" }, areaLabel(c.area))));
+						}))),
+				diskDetail,
 				// 重复文件
 				React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" }, React.createElement("h3", { className: "dsm-sm_sectionTitle" }, L("doctorDupes"))),
@@ -665,7 +1102,10 @@ window.__ModuleLoader__.load({
 								React.createElement("div", { className: "dsm-sm_rowMain" },
 									React.createElement("div", { className: "dsm-sm_rowTitle" }, b.ref),
 									React.createElement("div", { className: "dsm-sm_rowSub" }, b.doc)));
-						}))),
+						})),
+					docs.ignoredCount > 0 && React.createElement("div", { className: "dsm-sm_foot" }, fill(L("doctorIgnoredRefs"), { n: docs.ignoredCount }))),
+				backupTmpSection,
+				usageSection,
 				// AI 修复提示词（把体检发现整理成可直接粘贴给 AI 的修复提示词）
 				React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" },
@@ -683,9 +1123,7 @@ window.__ModuleLoader__.load({
 							readOnly: true, value: prompt, rows: 12, className: "dsm-sm_promptText",
 						})
 						: React.createElement("div", { className: "dsm-sm_empty" },
-							(Array.isArray(report.findings) && report.findings.some(function (f) { return f && f.level && f.level !== "ok"; }))
-								? L("aiPromptNotGenerated")
-								: L("aiPromptEmpty"))));
+							hasOpenItems ? L("aiPromptNotGenerated") : L("aiPromptEmpty"))));
 		}
 
 		function SessionConsistencyPanel(props) {
@@ -988,7 +1426,43 @@ window.__ModuleLoader__.load({
 						}
 						refresh(true);
 					});
-				}).catch(function (e) { setError(apiErrorText(e, L)); })
+				}).catch(function (e) {
+					// Archived sessions can still be live in the running host (for example the
+					// conversation restored at startup). Do not bypass the guard: offer to
+					// register only those ids for backup-first deletion on the next DSH start.
+					var liveIds = e && e.code === "LIVE_SESSIONS" && e.details && Array.isArray(e.details.ids)
+						? e.details.ids.filter(function (id) { return typeof id === "string"; })
+						: [];
+					if (liveIds.length === 0 || typeof window === "undefined" || typeof window.confirm !== "function") {
+						setError(apiErrorText(e, L));
+						return null;
+					}
+					if (!window.confirm(fill(L("deferLiveConfirm"), { n: liveIds.length }))) {
+						setError(apiErrorText(e, L));
+						return null;
+					}
+					return api("delete", { ids: liveIds, apply: true, deferLive: true }).then(function (r) {
+						var deferred = (r && r.deferred) || 0;
+						var deleted = (r && r.deleted) || 0;
+						if (deferred > 0 && deleted > 0) {
+							notify(fill(L("deferLiveDoneAndDeleted"), { deferred: deferred, deleted: deleted }));
+						} else if (deferred > 0) {
+							notify(fill(L("deferLiveDone"), { n: deferred }));
+						} else if (deleted > 0) {
+							notify(fill(L("deleteDone"), { n: deleted, size: fmtBytes(r.diskBytes || 0), dir: r.backupDir || "backup/" }));
+						} else {
+							notify(L("deleteNothingNow"));
+						}
+						// Every requested live id was either queued or handled immediately.
+						// Clear them from the selection; untouched original targets stay selected.
+						setSel(function (prev) {
+							var next = {};
+							for (var k in prev) if (prev[k] && liveIds.indexOf(k) === -1) next[k] = prev[k];
+							return next;
+						});
+						refresh(true);
+					}).catch(function (e2) { setError(apiErrorText(e2, L)); });
+				})
 					.finally(function () { setDelBusy(false); setDelApplying(false); });
 			};
 
@@ -1328,7 +1802,6 @@ window.__ModuleLoader__.load({
 									}),
 									React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_BADGE[s.status] || "dsm-sm_bMuted") }, L("status_" + s.status)),
 									s.status === "archived" && s.residual && React.createElement("span", { className: clsx("dsm-sm_badge", "dsm-sm_bMuted") }, L("residualArchived")),
-									s.hidden && React.createElement("span", { className: clsx("dsm-sm_badge", "dsm-sm_bMuted") }, L("hidden")),
 									React.createElement("div", { className: "dsm-sm_rowMain" },
 										React.createElement("div", { className: "dsm-sm_rowTitle" }, shownTitle),
 										React.createElement("div", { className: "dsm-sm_rowSub" }, s.id)),
@@ -1399,26 +1872,6 @@ window.__ModuleLoader__.load({
 				? ctx.locale.bind(LOCALE_NS)
 				: null;
 
-			var previousPanelId = null;
-			var lastPanelId = ctx.layout && ctx.layout.panelInfo ? ctx.layout.panelInfo.getSnapshot().activePanelId : null;
-			if (ctx.layout && ctx.layout.panelInfo) {
-				ctx.effect(function () {
-					return ctx.layout.panelInfo.subscribe(function () {
-						var next = ctx.layout.panelInfo.getSnapshot().activePanelId;
-						if (next === PANEL_ID && lastPanelId !== PANEL_ID) previousPanelId = lastPanelId;
-						lastPanelId = next;
-					});
-				}, "dsh-session-consistency: panel history");
-			}
-			var goBack = function () {
-				if (previousPanelId === null || previousPanelId === PANEL_ID) {
-					ctx.layout.selectPanel(null);
-					return;
-				}
-				try { ctx.layout.selectPanel(previousPanelId); }
-				catch { ctx.layout.selectPanel(null); }
-			};
-
 			// Plugins page detail (keyed slot)
 			ctx.slots.inject("plugins.bundle.config", function () {
 				return ctx.slots.register({
@@ -1437,16 +1890,10 @@ window.__ModuleLoader__.load({
 					name: "main",
 					key: PANEL_ID,
 					locale: LOCALE_NS,
-					inject: function () { return { goBack: goBack }; },
 				}, function PanelPage(props) {
-					var goBackFn = props && props.goBack;
 					var hostT = props && typeof props.t === "function" ? props.t : t;
-					var backText = hostT ? hostT("back") : null;
-					if (!backText || backText === "back") backText = localeBackLabel();
 					return React.createElement("div", { className: "dsm-sm-scrollPage" },
 						React.createElement("div", { className: "dsm-sm-scrollInner" },
-							typeof goBackFn === "function" && React.createElement("div", { className: "dsm-sm-backRow" },
-								React.createElement(Button, { size: "sm", variant: "ghost", className: "dsm-sm-back", onClick: goBackFn }, "‹ " + backText)),
 							React.createElement(SessionConsistencyPanel, hostT ? { t: hostT } : {})));
 				});
 			});
