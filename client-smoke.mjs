@@ -2,7 +2,7 @@
 //
 // 覆盖：
 //  1. window.__ModuleLoader__.load 工厂可执行，导出 apply/inject/PANEL_ID
-//  2. apply() 在最小假 ctx（slots.inject + locale + layout）上注册三个 slot（plugins.bundle.config / main / sidebar.panellist）
+//  2. apply() 在最小假 ctx（slots.inject + locale）上注册三个 slot（plugins.bundle.config / main / sidebar.panellist）
 //  3. SessionConsistencyPanel 用假 React.createElement 可渲染（不崩）
 //  4. 假 Button 被引用（require('@deepseek-ai/dsh-client-ui-primitives') 通路正常）
 import { test } from 'node:test';
@@ -111,7 +111,7 @@ test('apply() 在假 ctx 上注册三个 slot，且面板可渲染', () => {
   vm.runInContext(code, sandbox, { filename: 'client.js' });
 
   assert.equal(typeof saved.apply, 'function');
-  assert.equal(JSON.stringify(saved.inject), JSON.stringify(['slots', 'locale', 'layout']));
+  assert.equal(JSON.stringify(saved.inject), JSON.stringify(['slots', 'locale']));
   assert.equal(saved.PANEL_ID, 'session-consistency');
 
   // 假 slots ctx

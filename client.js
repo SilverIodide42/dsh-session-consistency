@@ -113,6 +113,7 @@ window.__ModuleLoader__.load({
 			doctorAreaAll: "全部领域",
 			doctorSearch: "搜索检查项或建议…",
 			doctorNoMatches: "没有匹配当前筛选的检查项",
+			doctorAllClean: "所有检查项均通过，未发现问题",
 			doctorCountShown: "显示 {shown} / 共 {total}",
 			doctorLevel_ok: "通过",
 			doctorLevel_info: "提示",
@@ -178,6 +179,7 @@ window.__ModuleLoader__.load({
 			deleteDone: "已删除 {n} 个会话（释放 {size}），备份在 {dir}",
 			deleteNothing: "没有勾选任何会话。",
 			deferLiveConfirm: "有 {n} 个归档会话仍被 DSH 运行时占用（刚打开或刚归档，宿主的 live 运行时尚未卸载），当前无法安全删除。是否登记为「下次启动 DSH 时自动删除」？完全退出并重新打开 DSH 后，插件会在会话被重新打开前先备份再永久删除它们。",
+			deferLiveMixedConfirm: "有 {n} 个归档会话仍被 DSH 运行时占用；另有 {rest} 个当前可直接删除。是否登记这 {n} 个为「下次启动 DSH 时自动删除」，并立即按原流程备份删除其余 {rest} 个？",
 			deferLiveDone: "已登记 {n} 个归档会话：完全退出并重新打开 DSH 后会自动备份并永久删除。",
 			deferLiveDoneAndDeleted: "{deferred} 个归档会话已登记到下次启动自动删除；另有 {deleted} 个已立即删除。",
 			selectAllShown: "全选当前筛选结果",
@@ -304,6 +306,7 @@ window.__ModuleLoader__.load({
 			doctorAreaAll: "All areas",
 			doctorSearch: "Search checks or suggestions…",
 			doctorNoMatches: "No checks match the current filters",
+			doctorAllClean: "All checks passed — no issues found",
 			doctorCountShown: "Showing {shown} of {total}",
 			doctorLevel_ok: "Passed",
 			doctorLevel_info: "Info",
@@ -369,6 +372,7 @@ window.__ModuleLoader__.load({
 			deleteDone: "Deleted {n} session(s) ({size}); backup at {dir}",
 			deleteNothing: "Nothing checked.",
 			deferLiveConfirm: "{n} archived session(s) still have a live DSH runtime (just opened or archived; the host keeps the runtime loaded), so they cannot be deleted safely right now. Register them to be deleted automatically on the next DSH start? After you fully quit and reopen DSH, the plugin backs them up and permanently deletes them before the client can reopen the conversation.",
+			deferLiveMixedConfirm: "{n} archived session(s) still have a live DSH runtime; {rest} more can be deleted right now. Register the {n} for automatic deletion on the next DSH start and immediately back up and delete the other {rest}?",
 			deferLiveDone: "Registered {n} archived session(s): fully quit and reopen DSH to back them up and permanently delete them automatically.",
 			deferLiveDoneAndDeleted: "{deferred} archived session(s) registered for deletion on the next start; {deleted} deleted immediately.",
 			selectAllShown: "Select all shown",
@@ -778,6 +782,22 @@ window.__ModuleLoader__.load({
 					React.createElement("span", { className: "dsm-sm_switchThumb" })));
 		}
 
+		/** Unique area list of a Doctor report, tolerating old/partial shapes. */
+		function collectDoctorAreas(r) {
+			var checks = [];
+			if (r && Array.isArray(r.checks) && r.checks.length) checks = r.checks.slice();
+			else if (r) {
+				if (Array.isArray(r.findings)) checks = checks.concat(r.findings);
+				if (r.sessionHealth && Array.isArray(r.sessionHealth.checks)) checks = checks.concat(r.sessionHealth.checks);
+			}
+			var out = [];
+			for (var i = 0; i < checks.length; i++) {
+				var area = String((checks[i] && checks[i].area) || "other");
+				if (out.indexOf(area) === -1) out.push(area);
+			}
+			return out;
+		}
+
 		/** 体检标签页 */
 		function DoctorTab(props) {
 			var L = props.L;
@@ -809,6 +829,13 @@ window.__ModuleLoader__.load({
 				api("doctor").then(function (r) {
 					if (my !== seq.n) return;
 					setReport(r); setLoading(false);
+					// Keep an explicit area filter only while it still exists in the
+					// refreshed report; otherwise clear the state, not just the view,
+					// so it cannot silently re-apply on a later refresh.
+					var nextAreas = collectDoctorAreas(r);
+					setAreaFilter(function (prev) {
+						return prev !== "all" && nextAreas.indexOf(prev) === -1 ? "all" : prev;
+					});
 				}).catch(function (e) {
 					if (my !== seq.n) return;
 					setError(apiErrorText(e, L)); setLoading(false);
@@ -839,12 +866,36 @@ window.__ModuleLoader__.load({
 					React.createElement(Button, { size: "sm", variant: "primary", onClick: load }, L("retry"))),
 				doctorLibHint && React.createElement("div", { className: "dsm-sm_foot" }, L("doctorUnavailable")));
 
+			// Tolerate partial / old workspace-doctor report shapes: cli report.json
+			// and pre-v2 payloads can omit derived counts or arrays. Never render
+			// "undefined"/NaN or call .map on a missing field.
 			var disk = report.disk || { totalBytes: 0, totalFiles: 0 };
-			var dupes = report.dupes || { groups: [], groupCount: 0, wastedTotal: 0 };
-			var docs = report.docs || { broken: [], brokenCount: 0, ignoredCount: 0 };
-			var backups = report.backups || { exists: false, entries: [], stale: [] };
-			var tmp = report.tmp || { exists: false, bytes: 0, files: 0, byExt: [] };
+			var rawDupes = report.dupes || {};
+			var dupeGroups = Array.isArray(rawDupes.groups) ? rawDupes.groups : [];
+			var dupes = Object.assign({}, rawDupes, {
+				groups: dupeGroups,
+				groupCount: typeof rawDupes.groupCount === "number" ? rawDupes.groupCount : dupeGroups.length,
+				wastedTotal: typeof rawDupes.wastedTotal === "number" ? rawDupes.wastedTotal : 0,
+			});
+			var rawDocs = report.docs || {};
+			var brokenDocs = Array.isArray(rawDocs.broken) ? rawDocs.broken : [];
+			var docs = Object.assign({}, rawDocs, {
+				broken: brokenDocs,
+				brokenCount: typeof rawDocs.brokenCount === "number" ? rawDocs.brokenCount : brokenDocs.length,
+				ignoredCount: typeof rawDocs.ignoredCount === "number" ? rawDocs.ignoredCount : (Array.isArray(rawDocs.ignored) ? rawDocs.ignored.length : 0),
+			});
+			var rawBackups = report.backups || {};
+			var backupEntries = Array.isArray(rawBackups.entries) ? rawBackups.entries : [];
+			var backups = Object.assign({ exists: false, totalBytes: 0 }, rawBackups, {
+				entries: backupEntries,
+				stale: Array.isArray(rawBackups.stale) ? rawBackups.stale : [],
+				totalBytes: typeof rawBackups.totalBytes === "number" ? rawBackups.totalBytes : 0,
+			});
+			var tmp = report.tmp ? Object.assign({ exists: false, bytes: 0, files: 0 }, report.tmp, {
+				byExt: Array.isArray(report.tmp.byExt) ? report.tmp.byExt : [],
+			}) : null;
 			var scoreNum = typeof report.score === "number" ? report.score : 0;
+			var scoreText = (typeof report.score === "number" ? report.score : "-") + " / 100";
 			var gradeKey = scoreNum >= 90 ? "doctorGradeExcellent" : scoreNum >= 75 ? "doctorGradeGood" : scoreNum >= 60 ? "doctorGradeAttention" : "doctorGradeRisk";
 			var grade = L(gradeKey);
 			var tone = scoreNum >= 90 ? "dsm-sm_bActive" : scoreNum >= 75 ? "dsm-sm_bActive" : scoreNum >= 60 ? "dsm-sm_bWarn" : "dsm-sm_bError";
@@ -990,7 +1041,7 @@ window.__ModuleLoader__.load({
 			}
 
 			var staleBackups = Array.isArray(backups.stale) ? backups.stale : [];
-			var tmpExt = Array.isArray(tmp.byExt) ? tmp.byExt : [];
+			var tmpExt = tmp && Array.isArray(tmp.byExt) ? tmp.byExt : [];
 			var backupTmpSection = (staleBackups.length > 0 || tmpExt.length > 0)
 				? React.createElement("section", { className: "dsm-sm_section" },
 					React.createElement("div", { className: "dsm-sm_sectionHead" },
@@ -1022,7 +1073,7 @@ window.__ModuleLoader__.load({
 					metaBits.map(function (b, i) { return React.createElement("span", { key: i }, "· " + b); })),
 				// 分数卡 + 概览卡
 				React.createElement("div", { className: "dsm-sm_cards" },
-					Card(L("doctorScore"), String(report.score) + " / 100", grade + (report.workspace ? " · " + report.workspace : "")),
+					Card(L("doctorScore"), scoreText, grade + (report.workspace ? " · " + report.workspace : "")),
 					Card(L("doctorDisk"), fmtBytes(disk.totalBytes), fill(L("files"), { n: fmtInt(disk.totalFiles) })),
 					Card(L("doctorDupes"), String(dupes.groupCount), dupes.wastedTotal ? fmtBytes(dupes.wastedTotal) : null),
 					Card(L("doctorBroken"), String(docs.brokenCount), docs.refCount != null ? (docs.refCount - docs.brokenCount) + " / " + docs.refCount : null),
@@ -1066,7 +1117,7 @@ window.__ModuleLoader__.load({
 						hasActiveFilters && React.createElement(Button, { size: "sm", variant: "ghost", onClick: clearDoctorFilters }, L("clearFilters"))),
 					React.createElement("div", { className: "dsm-sm_foot" }, fill(L("doctorCountShown"), { shown: filtered.length, total: checks.length })),
 					filtered.length === 0
-						? React.createElement("div", { className: "dsm-sm_empty" }, checks.length === 0 ? L("doctorNoMatches") : (hasActiveFilters ? L("doctorNoMatches") : L("doctorNoMatches")))
+						? React.createElement("div", { className: "dsm-sm_empty" }, checks.length === 0 ? L("doctorAllClean") : L("doctorNoMatches"))
 						: React.createElement("div", { className: "dsm-sm_list" }, filtered.map(function (c, i) {
 							return React.createElement("div", { key: c.id || i, className: "dsm-sm_row dsm-sm_doctorCheck" },
 								React.createElement("span", { className: clsx("dsm-sm_badge", STATUS_TONE[c.level] || "dsm-sm_bMuted") }, levelLabel(c.level)),
@@ -1121,6 +1172,7 @@ window.__ModuleLoader__.load({
 					prompt
 						? React.createElement("textarea", {
 							readOnly: true, value: prompt, rows: 12, className: "dsm-sm_promptText",
+							"aria-label": L("aiPromptTitle"),
 						})
 						: React.createElement("div", { className: "dsm-sm_empty" },
 							hasOpenItems ? L("aiPromptNotGenerated") : L("aiPromptEmpty"))));
@@ -1398,12 +1450,14 @@ window.__ModuleLoader__.load({
 				if (selIds.length === 0) { setError(L("deleteNothing")); return; }
 				if (selIds.length > 1000) { setError(fill(L("tooManySelected"), { n: selIds.length })); return; }
 				setDelBusy(true); setDelApplying(false); setMessage(null); setError(null);
+				var previewedIds = [];
 				// 先 dry-run 拿到真正可删的数量与跳过原因，再让用户确认——否则“选了 5 个、删了 0 个”
 				// 只能事后看到，而且确认框里的数字是假的。
 				var requested = selIds.slice(); // snapshot: UI is locked while busy, and apply only uses the previewed ids
 				api("delete", { ids: requested }).then(function (preview) {
 					var targets = (preview && preview.targets) || [];
 					var targetIds = targets.map(function (t) { return t.id; });
+					previewedIds = targetIds.slice();
 					var n = targets.length;
 					var skipped = ((preview && preview.skipped) || []).length;
 					if (n === 0) {
@@ -1429,7 +1483,7 @@ window.__ModuleLoader__.load({
 				}).catch(function (e) {
 					// Archived sessions can still be live in the running host (for example the
 					// conversation restored at startup). Do not bypass the guard: offer to
-					// register only those ids for backup-first deletion on the next DSH start.
+					// register those ids for backup-first deletion on the next DSH start.
 					var liveIds = e && e.code === "LIVE_SESSIONS" && e.details && Array.isArray(e.details.ids)
 						? e.details.ids.filter(function (id) { return typeof id === "string"; })
 						: [];
@@ -1437,11 +1491,19 @@ window.__ModuleLoader__.load({
 						setError(apiErrorText(e, L));
 						return null;
 					}
-					if (!window.confirm(fill(L("deferLiveConfirm"), { n: liveIds.length }))) {
+					// Re-send the full previewed set: the host deletes cold targets now
+					// (backup first) and queues only the live archived targets, so a
+					// confirmed mixed batch is not left half-done without notice.
+					var allTargetIds = previewedIds.length > 0 ? previewedIds : liveIds;
+					var coldCount = Math.max(0, allTargetIds.length - liveIds.length);
+					var confirmText = coldCount > 0
+						? fill(L("deferLiveMixedConfirm"), { n: liveIds.length, rest: coldCount })
+						: fill(L("deferLiveConfirm"), { n: liveIds.length });
+					if (!window.confirm(confirmText)) {
 						setError(apiErrorText(e, L));
 						return null;
 					}
-					return api("delete", { ids: liveIds, apply: true, deferLive: true }).then(function (r) {
+					return api("delete", { ids: allTargetIds, apply: true, deferLive: true }).then(function (r) {
 						var deferred = (r && r.deferred) || 0;
 						var deleted = (r && r.deleted) || 0;
 						if (deferred > 0 && deleted > 0) {
@@ -1453,13 +1515,10 @@ window.__ModuleLoader__.load({
 						} else {
 							notify(L("deleteNothingNow"));
 						}
-						// Every requested live id was either queued or handled immediately.
-						// Clear them from the selection; untouched original targets stay selected.
-						setSel(function (prev) {
-							var next = {};
-							for (var k in prev) if (prev[k] && liveIds.indexOf(k) === -1) next[k] = prev[k];
-							return next;
-						});
+						// Match the normal delete success path: once anything was handled,
+						// clear the selection (targets skipped as no longer eligible are
+						// removed from the list on refresh anyway).
+						if (deferred + deleted > 0) setSel({});
 						refresh(true);
 					}).catch(function (e2) { setError(apiErrorText(e2, L)); });
 				})
@@ -1856,7 +1915,7 @@ window.__ModuleLoader__.load({
 				React.createElement("path", { d: "m21 15-5 5" }));
 		}
 
-		var inject = ["slots", "locale", "layout"];
+		var inject = ["slots", "locale"];
 
 		function apply(ctx) {
 			// dictionaries (best effort: hosts without a locale service skip)

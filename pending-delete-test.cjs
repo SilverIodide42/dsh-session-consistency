@@ -69,9 +69,24 @@ function makeCtx(host) {
   };
 }
 
-async function serve(route) {
-  const server = http.createServer((req, res) => route.handler(req, res));
+async function serve(route, ctx, rpcCalls) {
+  const server = http.createServer((req, res) => {
+    if (rpcCalls && String(req.url || '').startsWith('/api/')) {
+      let text = '';
+      req.on('data', (chunk) => { text += chunk; });
+      req.on('end', () => {
+        let parsed = null
+        try { parsed = JSON.parse(text || '{}') } catch { /* keep null */ }
+        rpcCalls.push({ url: req.url, body: parsed });
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ result: { ok: true, value: { archivedSessionIds: [] } } }));
+      });
+      return;
+    }
+    return route.handler(req, res);
+  });
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  if (ctx && ctx.webServer) ctx.webServer.port = server.address().port;
   const base = 'http://127.0.0.1:' + server.address().port;
   const post = async (p, body) => {
     const r = await fetch(base + '/session-consistency/api' + p, {
@@ -138,6 +153,11 @@ function backupDirs(root) {
       && JSON.stringify(queued.ids) === JSON.stringify([ID_LIVE]));
     const hostState = (await post('/delete', { ids: [ID_LIVE] }));
     check('dry-run 仍只读并识别 live 归档目标', hostState.ok === true && hostState.value?.targets?.[0]?.id === ID_LIVE);
+    const skippedDefer = await post('/delete', { ids: [ID_LIVE, ID_ACTIVE], apply: true, deferLive: true });
+    check('deferLive 响应保留 skipped 明细（live 归档入队，未归档显式跳过）', skippedDefer.ok === true
+      && skippedDefer.value?.deferred === 1 && skippedDefer.value?.deleted === 0
+      && (skippedDefer.value?.skipped || []).some((x) => x.id === ID_ACTIVE && x.reason === 'not-archived')
+      && fs.existsSync(path.join(fx.sessionRoot, ID_ACTIVE, 'session.v4.jsonl.zstd')));
 
     server.close();
     dispose();
@@ -228,6 +248,86 @@ function backupDirs(root) {
       && fs.readFileSync(pendingFile, 'utf8') === '{not-json'
       && fs.existsSync(path.join(fx.sessionRoot, ID_LIVE, 'session.v4.jsonl.zstd'))
       && backupDirs(fx.root).length === 0 && plugin.warnings.some((m) => /corrupt/.test(m)));
+    plugin.dispose();
+  }
+
+  // 4) Purge apply must reject malformed explicit `ids` instead of treating it
+  //    as "no preview binding" and purging every residue target.
+  {
+    const fx = createFixture([ID_LIVE, ID_COLD], [ID_ACTIVE]);
+    process.env.DSH_HOME = fx.dsh;
+    const plugin = makeCtx(fx.host);
+    mod.apply(plugin.ctx);
+    const served = await serve(plugin.routes[0], plugin.ctx, []);
+    // Turn the archived cold session into a tombstone (cache+index, no log) —
+    // a purge target that must survive a rejected request.
+    fs.rmSync(path.join(fx.sessionRoot, ID_COLD), { recursive: true, force: true });
+    const badString = await served.post('/purge', { apply: true, ids: 'not-an-array' });
+    const badNull = await served.post('/purge', { apply: true, ids: null });
+    check('purge apply 畸形 ids（字符串/null）返回 400 且不清理残留', badString.ok === false && badString.status === 400
+      && /ids must be an array/.test(badString.error?.message || '')
+      && badNull.ok === false && badNull.status === 400
+      && fs.existsSync(path.join(fx.cacheDir, ID_COLD + '.json'))
+      && fs.existsSync(path.join(fx.sessionRoot, ID_LIVE, 'session.v4.jsonl.zstd'))
+      && backupDirs(fx.root).length === 0);
+    const emptyIds = await served.post('/purge', { apply: true, ids: [] });
+    check('purge ids:[] 仍绑定空集，不清理残留', emptyIds.ok === true && emptyIds.value?.nothingToDo === true
+      && fs.existsSync(path.join(fx.cacheDir, ID_COLD + '.json')) && backupDirs(fx.root).length === 0);
+    served.server.close();
+    plugin.dispose();
+  }
+
+  // 5) A successful restore withdraws queued delete intent; re-archiving the
+  //    same session must not resurrect a stale pending delete on next start.
+  {
+    const fx = createFixture([ID_LIVE], [ID_ACTIVE]);
+    fs.writeFileSync(path.join(fx.dsh, '.credentials.yaml'),
+      'version: 1\nrecords:\n  client-connection/browser-session:\n    payload:\n      secret: dGVzdC1zZWNyZXQtZm9yLXRlc3Q');
+    process.env.DSH_HOME = fx.dsh;
+    const plugin = makeCtx(fx.host);
+    mod.apply(plugin.ctx);
+    const rpcCalls = [];
+    const served = await serve(plugin.routes[0], plugin.ctx, rpcCalls);
+    const queued = await served.post('/delete', { ids: [ID_LIVE], apply: true, deferLive: true });
+    check('前置：live 归档会话进入待删队列', queued.ok === true && queued.value?.deferred === 1
+      && JSON.stringify(mod.__internals.readPendingDeletes(fx.dsh).ids) === JSON.stringify([ID_LIVE]));
+    const restored = await served.post('/archive', { ids: [ID_LIVE], hide: false });
+    check('恢复成功撤销待删登记并回传 pendingCancelled', restored.ok === true && restored.value?.changed === 1
+      && Array.isArray(restored.value?.pendingCancelled) && restored.value.pendingCancelled.includes(ID_LIVE)
+      && mod.__internals.readPendingDeletes(fx.dsh).ids.length === 0
+      && rpcCalls.some((c) => c.url === '/api/workspace/unarchiveSession'));
+    const rearchived = await served.post('/archive', { ids: [ID_LIVE], hide: true });
+    fx.live.delete(ID_LIVE);
+    const drained = await mod.__internals.processPendingDeletes(plugin.ctx);
+    check('恢复后再归档不复活旧待删请求，冷启动也不删除', rearchived.ok === true
+      && mod.__internals.readPendingDeletes(fx.dsh).ids.length === 0
+      && (drained.deleted || 0) === 0
+      && fs.existsSync(path.join(fx.sessionRoot, ID_LIVE, 'session.v4.jsonl.zstd'))
+      && backupDirs(fx.root).length === 0);
+    served.server.close();
+    plugin.dispose();
+  }
+
+  // 6) Restore performed outside the panel (official sidebar) followed by a
+  //    re-archive through the panel also withdraws stale delete intent.
+  {
+    const fx = createFixture([ID_LIVE], [ID_ACTIVE]);
+    fs.writeFileSync(path.join(fx.dsh, '.credentials.yaml'),
+      'version: 1\nrecords:\n  client-connection/browser-session:\n    payload:\n      secret: dGVzdC1zZWNyZXQtZm9yLXRlc3Q');
+    process.env.DSH_HOME = fx.dsh;
+    const plugin = makeCtx(fx.host);
+    mod.apply(plugin.ctx);
+    const rpcCalls = [];
+    const served = await serve(plugin.routes[0], plugin.ctx, rpcCalls);
+    const queued = await served.post('/delete', { ids: [ID_LIVE], apply: true, deferLive: true });
+    check('前置：待删登记成功（外部恢复场景）', queued.ok === true && queued.value?.deferred === 1);
+    await fx.host.registry.unarchiveSession(ID_LIVE);
+    const rearchived = await served.post('/archive', { ids: [ID_LIVE], hide: true });
+    check('外部恢复后经面板重新归档也撤销旧待删请求', rearchived.ok === true && rearchived.value?.changed === 1
+      && Array.isArray(rearchived.value?.pendingCancelled) && rearchived.value.pendingCancelled.includes(ID_LIVE)
+      && mod.__internals.readPendingDeletes(fx.dsh).ids.length === 0
+      && rpcCalls.some((c) => c.url === '/api/workspace/archiveSession'));
+    served.server.close();
     plugin.dispose();
   }
 

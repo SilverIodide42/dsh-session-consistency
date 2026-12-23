@@ -499,6 +499,129 @@ const check = (name, cond) => { console.log((cond ? '✔' : '✖') + ' ' + name)
     h.dispose();
   }
 
+  // ===== Scenario 7: mixed live+cold delete registers live and deletes cold immediately =====
+  {
+    const liveId = 'session-88880000-0000-4000-8000-000000000008';
+    const coldId = 'session-99990000-0000-4000-8000-000000000009';
+    const deleted = new Set();
+    const previewTargets = () => [
+      { id: liveId, status: 'archived', hidden: true, title: '运行中归档甲', hasLog: true, diskSize: 512 },
+      { id: coldId, status: 'archived', hidden: true, title: '可删冷乙', hasLog: true, diskSize: 256 },
+    ].filter((t) => !deleted.has(t.id));
+    const state = () => {
+      const sessions = previewTargets().map((t) => ({
+        id: t.id, status: 'archived', hidden: true, title: t.title, onDisk: true,
+        diskSize: t.diskSize, inCache: true, residual: false, mtime: 1,
+      }));
+      return {
+        dshDir: 'X', indexFile: 'Y', sessions,
+        summary: { total: sessions.length, active: 0, archived: sessions.length, archivedResidual: 0, tombstone: 0, orphan: 0, subagent: 0, missing: 0 },
+      };
+    };
+    const api = makeApi({
+      status: () => state(),
+      purge: () => ({ dryRun: true, targets: [], totals: { sessions: 0, diskBytes: 0, breakdown: { archived: 0, tombstone: 0, missing: 0, orphan: 0 } } }),
+      archive: () => ({ changed: 0, results: [] }),
+      delete: async (body) => {
+        if (body.apply !== true) return { dryRun: true, targets: previewTargets(), skipped: [] };
+        if (body.deferLive === true) {
+          const ids = Array.isArray(body.ids) ? body.ids : [];
+          const cold = ids.filter((id) => id === coldId);
+          cold.forEach((id) => deleted.add(id));
+          const live = ids.filter((id) => id === liveId);
+          return {
+            deleted: cold.length, deferred: live.length, pendingIds: live, pendingCount: live.length,
+            diskBytes: cold.length * 256, backupDir: 'backup/mock', backupManifest: 'backup/mock/backup.json',
+          };
+        }
+        return { __raw: { ok: false, error: {
+          message: 'refusing to remove live session(s): ' + liveId,
+          code: 'LIVE_SESSIONS', details: { ids: [liveId] },
+        } } };
+      },
+    });
+    const h = createHarness(api.fetchMock);
+    const confirms = [];
+    h.sandbox.window.confirm = (msg) => { confirms.push(msg); return true; };
+    h.mount(h.saved.SessionConsistencyPanel, {});
+    await h.flush();
+    h.nodes().find((n) => n.t === 'input' && n.p && n.p.type === 'checkbox' && n.p['aria-label'] === '全选当前筛选结果').p.onChange();
+    await h.flush();
+    h.buttons('删除选中')[0].p.onClick();
+    await h.flush(16);
+    const applyCalls = api.calls.filter((c) => c.path === 'delete' && c.body && c.body.apply === true);
+    check('混合 live+cold：二次确认说明还有 1 个可立即删除', confirms.length === 2
+      && /另有 1 个当前可直接删除/.test(confirms[1] || '') && /登记这 1 个/.test(confirms[1] || ''));
+    check('混合 live+cold：deferLive 请求携带全部预览目标', applyCalls.length === 2
+      && applyCalls[1].body.deferLive === true
+      && JSON.stringify(applyCalls[1].body.ids) === JSON.stringify([liveId, coldId]));
+    check('混合 live+cold：冷目标立即删除，live 目标登记，不再残留半完成提示', h.text().includes('1 个归档会话已登记到下次启动自动删除')
+      && h.text().includes('另有 1 个已立即删除') && !h.text().includes('可删冷乙')
+      && h.text().includes('运行中归档甲'));
+    check('混合 live+cold：成功后清空选择', !h.text().includes('已选 1') && !h.text().includes('已选 2'));
+    h.dispose();
+  }
+
+  // ===== Scenario 8: partial old CLI report shape renders safely with clear empty state =====
+  {
+    const partial = {
+      score: 100, workspace: 'D:/mock', findings: [],
+      disk: { totalBytes: 10, totalFiles: 1 },
+      dupes: { wastedTotal: 5 }, // no groups/groupCount
+      docs: { refCount: 9 }, // no broken/brokenCount
+      backups: { exists: true, entries: [{ name: 'b', bytes: 2 }] }, // no totalBytes/stale
+      tmp: {},
+    };
+    const api = makeApi({ doctor: () => partial });
+    const h = createHarness(api.fetchMock);
+    h.mount(h.saved.DoctorTab, { L: (k) => k });
+    await h.flush();
+    const text = h.text();
+    check('旧/字段不全报告不渲染 undefined/NaN，也不因缺数组崩溃', !text.includes('undefined') && !text.includes('NaN')
+      && text.includes('9 / 9') && text.includes('doctorDupes') && text.includes('doctorBackups'));
+    check('checks 为空的报告显示“全部通过”而非“筛选无结果”', text.includes('doctorAllClean') && !text.includes('doctorNoMatches'));
+    h.buttons('aiPromptGen')[0].p.onClick();
+    await h.flush();
+    const ta = h.nodes().find((n) => n.t === 'textarea');
+    check('AI 提示词 textarea 带 aria-label（aiPromptTitle）', !!ta && ta.p['aria-label'] === 'aiPromptTitle');
+    h.dispose();
+  }
+
+  // ===== Scenario 9: stale area filter is truly cleared when an area disappears after refresh =====
+  {
+    const reports = [
+      { score: 100, checks: [
+        { id: 'c1', area: 'sessions', level: 'ok', message: 'SESSION-OK' },
+        { id: 'c2', area: 'disk', level: 'ok', message: 'DISK-OK' },
+      ] },
+      { score: 100, checks: [
+        { id: 'c2', area: 'disk', level: 'ok', message: 'DISK-OK' },
+      ] },
+      { score: 100, checks: [
+        { id: 'c1', area: 'sessions', level: 'ok', message: 'SESSION-OK' },
+        { id: 'c2', area: 'disk', level: 'ok', message: 'DISK-OK' },
+      ] },
+    ];
+    let calls = 0;
+    const api = makeApi({ doctor: () => reports[Math.min(calls++, reports.length - 1)] });
+    const h = createHarness(api.fetchMock);
+    h.mount(h.saved.DoctorTab, { L: (k) => k });
+    await h.flush();
+    let select = h.nodes().find((n) => n.t === 'select' && n.p && n.p['aria-label'] === 'ariaDoctorArea');
+    select.p.onChange({ target: { value: 'sessions' } });
+    await h.flush();
+    check('刷新前按会话领域过滤生效', h.text().includes('SESSION-OK') && !h.text().includes('DISK-OK'));
+    h.buttons('refresh')[0].p.onClick();
+    await h.flush(2);
+    select = h.nodes().find((n) => n.t === 'select' && n.p && n.p['aria-label'] === 'ariaDoctorArea');
+    check('刷新后领域消失：下拉回到全部并显示磁盘项', select.p.value === 'all'
+      && h.text().includes('DISK-OK') && !h.text().includes('SESSION-OK'));
+    h.buttons('refresh')[0].p.onClick();
+    await h.flush(2);
+    check('再次刷新领域回归时旧过滤不静默复活', h.text().includes('DISK-OK') && h.text().includes('SESSION-OK'));
+    h.dispose();
+  }
+
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);
 })().catch((e) => { console.error('FAIL', e); process.exit(1); });

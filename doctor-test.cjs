@@ -159,6 +159,62 @@ process.env.DSH_HOME = dsh;
   const missing = await mod.__internals.runDoctor(dsh, { ctx });
   check('缺少 workspace-doctor/lib 时仍返回原错误提示', typeof missing.error === 'string' && /workspace-doctor libs not found/.test(missing.error));
 
+  // 0.1.7 compatibility: an older workspace-doctor lib without usage.mjs must
+  // keep the original doctor working (usage overview simply unavailable).
+  const oldRoot = path.join(root, 'ws-old-doctor');
+  const oldLibDir = path.join(oldRoot, 'tools', 'workspace-doctor', 'lib');
+  fs.mkdirSync(oldLibDir, { recursive: true });
+  for (const name of ['disk.mjs', 'dupes.mjs', 'docs.mjs', 'housekeeping.mjs', 'util.mjs']) {
+    fs.copyFileSync(path.join(__dirname, '..', 'workspace-doctor', 'lib', name), path.join(oldLibDir, name));
+  }
+  fs.writeFileSync(path.join(dsh, 'storages', 'workspace.json'), JSON.stringify({
+    global: { defaultWorkspaceId: 'ws-k', archivedSessionIds: [], pinnedSessionIds: [] },
+    tables: { workspaces: { 'ws-k': { path: oldRoot, title: 'old-lib', sessionIds: [] } } },
+  }));
+  const oldLibReport = await mod.__internals.runDoctor(dsh, { ctx });
+  check('旧版 workspace-doctor 缺 usage.mjs 时 Doctor 仍可用，仅用量概览降级', !oldLibReport.error
+    && oldLibReport.schemaVersion === 2 && typeof oldLibReport.score === 'number'
+    && Array.isArray(oldLibReport.findings) && oldLibReport.usage && oldLibReport.usage.available === false);
+
+  // F4: a throwing sessions.get fallback must degrade runtime checks to info,
+  // not reject the whole /doctor report.
+  fs.writeFileSync(path.join(dsh, 'storages', 'workspace.json'), JSON.stringify({
+    global: { defaultWorkspaceId: 'ws-k', archivedSessionIds: [], pinnedSessionIds: [] },
+    tables: { workspaces: { 'ws-k': { path: ws, title: 'ws', sessionIds: [] } } },
+  }));
+  const prevSessionsService = host.services.sessions;
+  host.services.sessions = {
+    list() { throw new Error('list boom') },
+    get() { throw new Error('get boom') },
+  };
+  let throwingReport
+  try {
+    throwingReport = await mod.__internals.runDoctor(dsh, { ctx });
+  } catch (e) {
+    throwingReport = { threw: e instanceof Error ? e.message : String(e) }
+  } finally {
+    host.services.sessions = prevSessionsService;
+  }
+  const throwingRuntime = throwingReport && throwingReport.sessionHealth && throwingReport.sessionHealth.checks
+    ? throwingReport.sessionHealth.checks.find((c) => c.id === 'session-runtime')
+    : null;
+  check('sessions.list/get 抛错时 Doctor 仍返回完整工作区报告并降级 runtime 为 info', !throwingReport.threw
+    && !throwingReport.error && throwingReport.schemaVersion === 2 && typeof throwingReport.score === 'number'
+    && !!throwingRuntime && throwingRuntime.level === 'info');
+
+  // F5: prototype-named areas from future findings are counted as plain data.
+  const protoSummary = mod.__internals.doctorSummary([
+    { level: 'ok', area: '__proto__' },
+    { level: 'warn', area: 'constructor' },
+    { level: 'info', area: 'toString' },
+  ]);
+  check('doctorSummary 处理 __proto__/constructor/toString 领域键不污染原型且计数完整', protoSummary.total === 3
+    && protoSummary.ok === 1 && protoSummary.warn === 1 && protoSummary.info === 1
+    && Object.prototype.hasOwnProperty.call(protoSummary.areas, '__proto__')
+    && Object.prototype.hasOwnProperty.call(protoSummary.areas, 'constructor')
+    && Object.prototype.hasOwnProperty.call(protoSummary.areas, 'toString')
+    && Object.prototype.warn === undefined && Object.prototype.total === undefined);
+
   server.close();
   console.log(`\n${pass} passed, ${fail} failed`);
   process.env.DSH_HOME = undefined;

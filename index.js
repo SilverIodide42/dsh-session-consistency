@@ -59,7 +59,7 @@ const PLUGIN_VERSION = (() => {
   catch { return null }
 })()
 // Reported by GET /host so a reload/restart can be checked without deleting data.
-const PLUGIN_BUILD = '0.1.7'
+const PLUGIN_BUILD = '0.1.8'
 // 会话 ID 两种形态：老版 session-<uuid> 与新版裸 <uuid>（2026-10-25 实测 DSH 新建会话无前缀）
 const UUID_STR = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SESSION_ID_RE = new RegExp('^(?:session-)?' + UUID_STR + '$', 'i')
@@ -223,12 +223,30 @@ function writePendingDeletes(dshDir, ids) {
 function addPendingDeletes(dshDir, ids) {
   const pending = readPendingDeletes(dshDir)
   if (pending.error) throw new Error(pending.error)
-  const merged = [...new Set([...pending.ids, ...ids])]
+  const clean = [...new Set(ids.map(String))]
+  // Never write a queue value the reader would reject as corrupt.
+  if (clean.some(id => !SESSION_ID_RE.test(id))) {
+    throw new ApiError(400, 'pending delete ids must be valid session ids')
+  }
+  const merged = [...new Set([...pending.ids, ...clean])]
   if (merged.length > MAX_BATCH_IDS) {
     throw new ApiError(400, `too many pending deletes (max ${MAX_BATCH_IDS})`)
   }
   writePendingDeletes(dshDir, merged)
   return merged
+}
+
+/** Withdraw queued delete intent after a successful restore or re-archive.
+ *  Returns the ids actually removed from the queue; a missing queue is a no-op. */
+function removePendingDeletes(dshDir, ids) {
+  const pending = readPendingDeletes(dshDir)
+  if (pending.error) throw new Error(pending.error)
+  if (!pending.exists || pending.ids.length === 0) return []
+  const drop = new Set(ids.map(String))
+  const cancelled = pending.ids.filter(id => drop.has(id))
+  if (cancelled.length === 0) return []
+  writePendingDeletes(dshDir, pending.ids.filter(id => !drop.has(id)))
+  return cancelled
 }
 
 function buildReport(dshDir, { subagentIds = null, subagentScanError = null } = {}) {
@@ -1085,6 +1103,7 @@ async function applyDeleteWithOptions(plan, dshDir, ctx, { deferLive = false } =
     deferred: liveIds.length,
     pendingIds: liveIds,
     pendingCount: pendingIds.length,
+    ...(deferLive ? { skipped: Array.isArray(plan.skipped) ? plan.skipped : [] } : {}),
   }
 }
 
@@ -1243,7 +1262,10 @@ async function loadDoctorLib(root) {
       import(asUrl(path.join(base, 'dupes.mjs'))),
       import(asUrl(path.join(base, 'docs.mjs'))),
       import(asUrl(path.join(base, 'housekeeping.mjs'))),
-      import(asUrl(path.join(base, 'usage.mjs'))),
+      // usage.mjs is optional: older workspace-doctor libs (and partial installs)
+      // must keep the existing disk/dupes/docs/backups/tmp doctor working;
+      // failing to import it only drops the usage overview.
+      import(asUrl(path.join(base, 'usage.mjs'))).catch(() => null),
     ])
     lib = {
       scanDisk: disk.scanDisk,
@@ -1254,7 +1276,7 @@ async function loadDoctorLib(root) {
       scanTmp: house.scanTmp,
       buildFindings: house.buildFindings,
       healthScore: house.healthScore,
-      loadUsage: usage.loadUsage,
+      ...(usage && typeof usage.loadUsage === 'function' ? { loadUsage: usage.loadUsage } : {}),
     }
   } catch { lib = null }
   doctorLibCache.set(root, { lib, at: Date.now() })
@@ -1276,12 +1298,15 @@ function doctorSuggestionForFinding(f) {
 
 function doctorSummary(checks) {
   const counts = { ok: 0, info: 0, warn: 0, error: 0 }
-  const areas = {}
+  // Null-prototype map: an area named "__proto__"/"constructor" from a future
+  // workspace-doctor finding must be counted as data, never collide with
+  // Object.prototype and corrupt the summary.
+  const areas = Object.create(null)
   for (const check of checks) {
     const level = Object.prototype.hasOwnProperty.call(counts, check.level) ? check.level : 'info'
     counts[level] += 1
     const area = String(check.area || 'other')
-    if (!areas[area]) areas[area] = { total: 0, ok: 0, info: 0, warn: 0, error: 0 }
+    if (!Object.prototype.hasOwnProperty.call(areas, area)) areas[area] = { total: 0, ok: 0, info: 0, warn: 0, error: 0 }
     areas[area].total += 1
     areas[area][level] += 1
   }
@@ -1361,8 +1386,15 @@ function buildSessionHealth(dshDir, ctx, scan) {
     } catch { /* fall through to get() probing */ }
   }
   if (!liveReadable && sessionsSvc && typeof sessionsSvc.get === 'function') {
-    for (const x of sessions) if (sessionsSvc.get(x.id) !== undefined) liveIds.add(x.id)
-    liveReadable = true
+    try {
+      for (const x of sessions) if (sessionsSvc.get(x.id) !== undefined) liveIds.add(x.id)
+      liveReadable = true
+    } catch {
+      // A drifting/throwing host lookup degrades the runtime sub-check to
+      // "unavailable"; it must not discard the workspace doctor report.
+      liveIds.clear()
+      liveReadable = false
+    }
   }
   const liveArchived = sessions.filter((x) => x.status === 'archived' && liveIds.has(x.id))
   if (!liveReadable) {
@@ -1435,7 +1467,24 @@ async function runDoctor(dshDir, { skip = [], ctx = null } = {}) {
     id: `workspace-${f.area || 'other'}-${i + 1}`,
     suggestion: doctorSuggestionForFinding(f),
   }))
-  const sessionHealth = buildSessionHealth(dshDir, ctx, scan)
+  let sessionHealth
+  try {
+    sessionHealth = buildSessionHealth(dshDir, ctx, scan)
+  } catch (e) {
+    // The session/runtime sub-check is advisory; an unexpected host shape must
+    // degrade to a visible warning instead of discarding the workspace report.
+    sessionHealth = {
+      level: 'warn',
+      checks: [{
+        id: 'session-unavailable',
+        area: 'sessions',
+        level: 'warn',
+        message: `会话专项检查失败：${e instanceof Error ? e.message : String(e)}`,
+        suggestion: '检查宿主 sessions / workspaceRegistry 服务后可重试；工作区体检结果仍可用。',
+      }],
+      summary: null,
+    }
+  }
   const checks = [...findings, ...sessionHealth.checks]
   const summary = doctorSummary(checks)
   const usage = rawUsage && rawUsage.available
@@ -1684,6 +1733,9 @@ function buildRoute(ctx) {
       }
       if (method === 'POST' && routePath === '/session-consistency/api/purge') {
         const body = await readJsonBody(req)
+        if (body?.ids !== undefined && !Array.isArray(body.ids)) {
+          throw new ApiError(400, 'ids must be an array when provided')
+        }
         const includeOrphans = body?.orphans === true
         if (body?.apply !== true) {
           const scan = await scanHostSubagents(ctx)
@@ -1765,9 +1817,28 @@ function buildRoute(ctx) {
             allowed.push(id)
           }
         }
-        const value = allowed.length > 0
-          ? await runExclusive(() => setArchived(ctx, hostBaseFromReq(req), allowed, hide, body?.stopActivity !== false))
-          : { changed: 0, results: [] }
+        let value
+        if (allowed.length > 0) {
+          value = await runExclusive(async () => {
+            const result = await setArchived(ctx, hostBaseFromReq(req), allowed, hide, body?.stopActivity !== false)
+            // A successful restore — or a later re-archive after a restore done
+            // outside this panel — withdraws any queued "delete on next start"
+            // intent. A stale pending delete must not surprise the user later.
+            const archivedChangedIds = (result.results || []).filter(x => x && x.ok).map(x => x.id)
+            if (archivedChangedIds.length > 0) {
+              try {
+                const cancelled = removePendingDeletes(dshHome, archivedChangedIds)
+                if (cancelled.length > 0) result.pendingCancelled = cancelled
+              } catch (e) {
+                result.pendingCancelError = e instanceof Error ? e.message : String(e)
+                ctx.logger?.warn?.(new Error(`session-consistency: archive state changed for ${archivedChangedIds.join(', ')} but could not withdraw pending delete: ${result.pendingCancelError}`))
+              }
+            }
+            return result
+          })
+        } else {
+          value = { changed: 0, results: [] }
+        }
         if (blocked.length > 0) value.results = [...blocked, ...value.results]
         return writeJson(res, { ok: true, value })
       }
@@ -1827,6 +1898,6 @@ export function apply(ctx) {
 /** White-box helpers for unit tests only; not part of the plugin API. */
 export const __internals = {
   readJsonBody, scanSessionDirs, scanProjcache, buildReport,
-  readPendingDeletes, processPendingDeletes,
-  runDoctor, buildSessionHealth,
+  readPendingDeletes, processPendingDeletes, removePendingDeletes,
+  runDoctor, buildSessionHealth, doctorSummary,
 }

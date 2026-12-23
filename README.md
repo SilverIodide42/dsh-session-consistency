@@ -48,14 +48,14 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 ### 方式一：下载预打包文件（推荐）
 
-从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.7.tgz`，解压到 DSH profile 的 `node_modules`：
+从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.8.tgz`，解压到 DSH profile 的 `node_modules`：
 
 ```powershell
 $dst = "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-session-consistency"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 $tmp = Join-Path $env:TEMP ("dsh-consistency-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-tar -xzf dsh-session-consistency-0.1.7.tgz -C $tmp
+tar -xzf dsh-session-consistency-0.1.8.tgz -C $tmp
 Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```
 
@@ -64,7 +64,7 @@ Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```bash
 dsh plugin --profile desktop add github:SilverIodide42/dsh-session-consistency
 # 或固定版本：
-pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.7
+pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.8
 ```
 
 ### 方式三：从源码复制（开发调试）
@@ -92,10 +92,10 @@ Copy-Item index.js,client.js,cordis.patch.yml,package.json,icon.svg,README.md,LI
 |---|---|---|
 | GET | `/session-consistency/api/status` | 全量会话 + 六状态摘要（只读；`summary.subagent` 为新增字段） |
 | GET | `/session-consistency/api/plan` | 清理计划（dry-run，只读） |
-| POST | `/session-consistency/api/purge` | `{}` → dry-run；`{apply:true, ids?:[]}` → 备份+经宿主清理；`ids` 可选，会与预览目标取交集，防止确认后新残留被顺带清理；`{orphans:true}` 仅纳入真孤儿（`subagent` 永不清；宿主日志头扫描失败时拒绝含孤儿的清理） |
+| POST | `/session-consistency/api/purge` | `{}` → dry-run；`{apply:true, ids?:[]}` → 备份+经宿主清理；`ids` 可选，会与预览目标取交集，防止确认后新残留被顺带清理；若显式携带 `ids` 则必须是数组（字符串/null 等返回 400，不视为“未绑定”）；`{orphans:true}` 仅纳入真孤儿（`subagent` 永不清；宿主日志头扫描失败时拒绝含孤儿的清理） |
 | GET | `/session-consistency/api/doctor` | 工作区体检（动态加载工作区 `tools/workspace-doctor/lib`；缺失时 500 + 面板降级提示） |
 | GET | `/session-consistency/api/host` | 只读诊断：在线同步所需的 `workspaceRegistry`、`sessionProjectionCache.table`、live guard 是否可用及其形状；加 `?ids=a,b` 逐个报告该会话在宿主各层（live / header 索引 / 归档集 / 持久化列表）是否仍被知晓 |
-| POST | `/session-consistency/api/archive` | `{ids:[], hide:true}` 归档 / `hide:false` 恢复，走宿主 `workspace/archiveSession` / `unarchiveSession` RPC；拒绝 `subagent` 与无日志数据的会话；归档要求当前在 `workspace.sessionIds`，恢复允许 `archivedSessionIds` 中日志完好但已不在 workspace accounting 的会话（DSH 删除工作区会保留 archived 集）；批量 ID 去重后上限 1000 |
+| POST | `/session-consistency/api/archive` | `{ids:[], hide:true}` 归档 / `hide:false` 恢复，走宿主 `workspace/archiveSession` / `unarchiveSession` RPC；拒绝 `subagent` 与无日志数据的会话；归档要求当前在 `workspace.sessionIds`，恢复允许 `archivedSessionIds` 中日志完好但已不在 workspace accounting 的会话（DSH 删除工作区会保留 archived 集）；批量 ID 去重后上限 1000。成功的恢复或重新归档会撤销该会话的待延迟删除登记，并在返回的 `pendingCancelled` 中列出；即使恢复是在官方侧栏完成、随后经本面板重新归档也会撤销 |
 | POST | `/session-consistency/api/delete` | 永久删除三处数据；默认 dry-run，`apply:true` 才执行，恒先备份并同步宿主；默认只删归档，未公开的 `includeUnhidden:true` 是显式强制旁路（仍拒绝子代理与运行中的会话，并拒绝扫描/服务预检不通过时执行）。归档目标仍处于 live 时默认返回 **409 `LIVE_SESSIONS`**（`error.details.ids` 列出占用 ID，不备份、不改动）；显式 `apply:true, deferLive:true` 时，cold 目标立即按原流程备份删除，live 归档目标写入待删队列，等下一次宿主启动、会话还是 cold 时自动删除（不能与 `includeUnhidden` 同用，未归档/子代理仍不会被登记） |
 
 `purge`/`delete` 的 apply 结果含 `forgottenByHost`（本次从宿主内存 header 索引移除的会话数）、`stillKnownByHost`（宿主仍知晓的 ID 及途径，非空表示该会话在别处仍活跃，之后可能被重新归档）、`hostVerified`（宿主持久化列表复核是否完成；`false` 时 `hostVerificationError` 给出原因，不会把失败伪装成已确认遗忘）。
@@ -146,14 +146,25 @@ node delete-ui-test.cjs    # 列表 UI 14 项（合并列表/勾选框计数/统
 node ux-test.cjs           # 交互体验 22 项（排序/空态出口/静默刷新/快捷键/无内联样式/删除预览/超时/竞态/复制 ID/体检重试）
 node integ-check.cjs       # 集成验证 8 项（真宿主路由 + 假 React 全链路渲染）
 node host-guard-test.cjs   # 宿主安全护栏 19 项（缺服务拒绝、活会话拒绝、明文/v3/v0 日志删除备份、未装载陈旧缓存清理、宿主私有 header 索引遗忘与归档拒绝、UTF-8 分块）
-node pending-delete-test.cjs # 延迟删除 18 项（409 结构化 live 拒绝、deferLive 只登记 live 归档、cold 立即备份删除、启动队列在 cold 时自动执行/仍 live 时保留、已恢复目标丢弃、损坏队列保留）
-node doctor-test.cjs       # 体检 v2 后端 14 项（schemaVersion=2、旧字段兼容、会话专项/残留/孤儿/live 归档/延迟删除、统一 checks/summary、磁盘/文档/用量明细、只读、缺库错误）
-node safety-ui-test.cjs    # 行为级 UI 回归 52 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、live 归档登记下次启动删除/取消登记、体检 v2 统计/筛选/提示词）
+node pending-delete-test.cjs # 延迟删除 26 项（409 结构化 live 拒绝、deferLive 只登记 live 归档、cold 立即备份删除、启动队列在 cold 时自动执行/仍 live 时保留、已恢复目标丢弃、损坏队列保留、恢复/重归档撤销队列、purge 畸形 ids fail-closed、skipped 响应）
+node doctor-test.cjs       # 体检 v2 后端 17 项（schemaVersion=2、旧字段兼容、会话专项/残留/孤儿/live 归档/延迟删除、统一 checks/summary、磁盘/文档/用量明细、只读、缺库/缺 usage.mjs 兼容、sessions.get 抛错降级、原型键计数）
+node safety-ui-test.cjs    # 行为级 UI 回归 62 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、live 归档登记下次启动删除/取消登记、混合 live+cold、体检 v2 统计/筛选/提示词/旧报告健壮性、领域筛选刷新复位）
 node regression-test.cjs   # 2026-12-21 宿主端回归 54 项（日志头识别子代理、0 字节日志、预检顺序、缺失 persistence/headers fail-closed、批量 listing、清理 ids 绑定、RPC envelope/cookie/base 不串端口、无数据归档拒绝、未入索引的归档会话恢复、api-session/removed 派发边界与监听器异常隔离）
 node regression-ui-test.cjs # 2026-12-21 客户端回归 49 项（250 行全选、跨筛选资格、清理预览 ids、计划失败重试、status/plan 解耦、假备份提示、宿主 locale 含等值 key、a11y、窄屏换行、2300 目标分片清理与后续批失败提示）
 ```
 
-合计 **286 项**（259 项既有 + 14 项体检后端 + 13 项体检 UI 回归）。
+合计 **307 项**（286 项 0.1.7 基线 + 21 项 0.1.8 审计修复回归）。
+
+## 0.1.8：2026-12-23 全面审计修复
+
+- **`/purge` 预览绑定 fail-closed**：显式 `ids` 为字符串/null 时返回 400，不再当作未绑定而清理全部残留；`ids:[]` 仍绑定空集返回 nothingToDo；`apply:true` 不带 `ids` 的既有调用仍兼容。
+- **恢复/重新归档撤销延迟删除**：`/archive` 成功恢复或重新归档后从待删队列移除对应 ID（返回 `pendingCancelled`），避免“恢复→再归档→重启后被旧请求删除”；即使恢复是在官方侧栏完成、随后经本面板重新归档也会撤销。
+- **Doctor 向后兼容与降级**：`usage.mjs` 改为可选导入，旧版 workspace-doctor 缺该模块仍能产出体检报告，仅用量概览降级；`sessions.list/get` 抛错时会话专项降级为提示、不再让整份 `/doctor` 返回 500，意外异常也只产生 warn check 并保留工作区 findings/score。`doctorSummary` 改用 null-prototype 领域表，`__proto__`/`constructor` 等领域名不会污染原型或丢计数。
+- **延迟删除响应补 `skipped`**：`deferLive` 混合批返回被跳过的未归档/子代理目标原因；`addPendingDeletes` 写入前校验 session ID，避免写出读取端判 corrupt 的队列。
+- **客户端健壮性**：兼容旧 CLI/字段不全的 Doctor 报告（缺失数组/计数字段不再出现 `undefined`/`NaN` 或崩溃）；空检查项显示「所有检查项均通过」；刷新后消失的领域筛选真正清回全部，领域回归时不静默复活。
+- **混合 live+cold 删除**：二次确认文案说明另有可立即删除的 cold 数量；确认后发送全部预览目标并带 `deferLive:true`，cold 立即备份删除、live 入队，成功提示合并显示并清空选择。
+- **清理与可访问性**：移除已无用的 `layout` 注入（`inject` 仅 `["slots","locale"]`）；AI 提示词 textarea 补 `aria-label`。
+- **验证**：12 个入口共 **307 项**全部通过；真实宿主只读探测 `/host`、`/status`、`/plan`、`/doctor` 正常，未授权 401、跨站 403、坏 JSON 400、超大 body 413、未知端点 404；未在真实数据上执行删除/归档/恢复。
 
 ## 0.1.7：2026-12-22 延迟删除、体检 v2 与界面整理
 
