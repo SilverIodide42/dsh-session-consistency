@@ -31,9 +31,14 @@ function createMockHost(dshDir) {
     list() {
       return Object.keys(this.raw.tables.workspaces || {}).map((id) => ({
         id,
-        get path() { return registry.raw.tables.workspaces[id].path; },
+        get record() { return registry.raw.tables.workspaces[id]; },
+        get defaultEnvironmentId() { return registry.raw.tables.workspaces[id].defaultEnvironmentId; },
         get title() { return registry.raw.tables.workspaces[id].title; },
-        get sessionIds() { return [...(registry.raw.tables.workspaces[id].sessionIds || [])]; },
+        get sessionIds() {
+          // Like the real WorkspaceEntity, the public getter hides ids absent
+          // from the host header index; record.sessionIds keeps the raw list.
+          return (registry.raw.tables.workspaces[id].sessionIds || []).filter((sid) => registry.headers.has(sid));
+        },
         async detachSession(sid) {
           const rec = registry.raw.tables.workspaces[id];
           if (!rec.sessionIds.includes(sid)) return;

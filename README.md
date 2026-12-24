@@ -14,7 +14,7 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 |---|---|
 | `sessions/<workspace>/<id>/session.v4.jsonl.zstd` | 会话日志（多帧 zstd） |
 | `storages/session_projcache/sessions/<id>.json` | 元数据缓存（标题、时间） |
-| `storages/workspace.json` | 索引（`sessionIds` 全部注册；`archivedSessionIds` 为 GUI 隐藏集） |
+| `storages/workspace.json` | 索引（workspace v3：工作区经 `defaultEnvironmentId` 指向 `environments` 表取目录；`sessionIds` 全部注册，`archivedSessionIds` 为 GUI 隐藏集） |
 
 本插件在 DSH 侧栏提供一个面板，把你从「手动翻文件 + 猜哪个能删」里解放出来：
 
@@ -48,14 +48,14 @@ DSH 把会话数据存在**三个地方**，任何一处不同步都会导致「
 
 ### 方式一：下载预打包文件（推荐）
 
-从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.8.tgz`，解压到 DSH profile 的 `node_modules`：
+从 [Releases](https://github.com/SilverIodide42/dsh-session-consistency/releases/latest) 下载 `dsh-session-consistency-0.1.9.tgz`，解压到 DSH profile 的 `node_modules`：
 
 ```powershell
 $dst = "$env:USERPROFILE\.dsh\profiles\desktop\node_modules\dsh-session-consistency"
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 $tmp = Join-Path $env:TEMP ("dsh-consistency-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-tar -xzf dsh-session-consistency-0.1.8.tgz -C $tmp
+tar -xzf dsh-session-consistency-0.1.9.tgz -C $tmp
 Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```
 
@@ -64,7 +64,7 @@ Copy-Item "$tmp\package\*" $dst -Recurse -Force
 ```bash
 dsh plugin --profile desktop add github:SilverIodide42/dsh-session-consistency
 # 或固定版本：
-pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.8
+pnpm add github:SilverIodide42/dsh-session-consistency#v0.1.9
 ```
 
 ### 方式三：从源码复制（开发调试）
@@ -113,7 +113,7 @@ Copy-Item index.js,client.js,cordis.patch.yml,package.json,icon.svg,README.md,LI
 
 安全：loopback Host 围栏 + `sec-fetch-site: cross-site` 拒绝 + Origin 同源校验；purge/delete 恒先备份（workspace `backup/archived-sessions-<stamp>/`，含 `backup.json` 清单）。
 
-**在线一致性（0.1.4）**：DSH 0.3 的 `workspace.json` 与 projcache 以内存为权威副本，宿主下次归档/恢复/置顶会把整份内存状态写回磁盘。插件不再在宿主运行时直接改盘：清理/删除通过宿主自己的 `WorkspaceRegistry.unpinSession / unarchiveSession / workspace.detachSession` 与 `SessionProjectionCache.table.delete` 让内存与磁盘一起前进，并在完成后核对持久化索引与剩余缓存；拿不到宿主服务（非测试夹具）时宁可在备份前拒绝。日志识别覆盖宿主全部规范文件名 `session[.vN].jsonl[.zstd]`（含 `compression=none` 明文与历史 generation）。
+**在线一致性（0.1.4，v3 仍适用）**：DSH 0.3/0.4 的 `workspace.json` 与 projcache 以内存为权威副本，宿主下次归档/恢复/置顶会把整份内存状态写回磁盘。插件不再在宿主运行时直接改盘：清理/删除通过宿主自己的 `WorkspaceRegistry.unpinSession / unarchiveSession / workspace.detachSession` 与 `SessionProjectionCache.table.delete` 让内存与磁盘一起前进，并在完成后核对持久化索引与剩余缓存；拿不到宿主服务（非测试夹具）时宁可在备份前拒绝。日志识别覆盖宿主全部规范文件名 `session[.vN].jsonl[.zstd]`（含 `compression=none` 明文与历史 generation）。
 
 **幽灵会话（0.1.5）**：只摘索引还不够。宿主 `WorkspaceRegistry` 另有一份**内存 header 索引**（`headers` / `sessionPaths`），启动时从持久化列表建立、运行期不清。会话文件删掉后它仍留在索引里，于是宿主的 `sessionKnown()` 闸门放行后续任何 `archiveSession` 请求，把 ID 直接写回 `archivedSessionIds`——表现是「清理成功，过一会儿又出现」，直到重启 DSH 才停。0.1.5 在文件删除后同步移除该 ID 在这四个私有容器里的条目（形状不符则拒绝，不盲改），并用与 `sessionKnown()` 等价的三段检查复核宿主确实不再知晓它。
 
@@ -151,9 +151,21 @@ node doctor-test.cjs       # 体检 v2 后端 17 项（schemaVersion=2、旧字�
 node safety-ui-test.cjs    # 行为级 UI 回归 62 项（子代理只读展示、孤儿计划与确认一致、删除预览绑定、live 归档登记下次启动删除/取消登记、混合 live+cold、体检 v2 统计/筛选/提示词/旧报告健壮性、领域筛选刷新复位）
 node regression-test.cjs   # 2026-12-21 宿主端回归 54 项（日志头识别子代理、0 字节日志、预检顺序、缺失 persistence/headers fail-closed、批量 listing、清理 ids 绑定、RPC envelope/cookie/base 不串端口、无数据归档拒绝、未入索引的归档会话恢复、api-session/removed 派发边界与监听器异常隔离）
 node regression-ui-test.cjs # 2026-12-21 客户端回归 49 项（250 行全选、跨筛选资格、清理预览 ids、计划失败重试、status/plan 解耦、假备份提示、宿主 locale 含等值 key、a11y、窄屏换行、2300 目标分片清理与后续批失败提示）
+node workspace-v3-test.cjs # workspace v3 回归 24 项（defaultEnvironmentId 目录解析、Doctor 根、删除/清理备份位置、宿主回写不复活、环境失效/损坏回退与 DSH_HOME 备份兜底）
+node workspace-v3-deep-test.cjs # workspace v3 深度回归 30 项（解析优先级/相对路径/根相对路径/普通文件/原型键、v3 延迟删除与 apply() 启动接线、backup.json 清单、备份恢复 round-trip）
 ```
 
-合计 **307 项**（286 项 0.1.7 基线 + 21 项 0.1.8 审计修复回归）。
+合计 **361 项**（307 项 0.1.8 基线 + 24 项 workspace v3 回归 + 30 项 workspace v3 深度回归）。
+
+## 0.1.9：2026-12-24 workspace v3 适配
+
+- **目录解析**：DSH 0.4.0-alpha.1 将 `workspace.json` 升为 v3，工作区记录不再有 `path`，改为 `defaultEnvironmentId` → `tables.environments[id].resources[0].path`。`resolveBackupDir` 与 `resolveWorkspaceRoot` 统一按「默认工作区 → `global.workspaceIds` 展示顺序 → 其余记录」查找第一个存在的主目录，并保留 v2 `record.path` 回退。
+- **主目录语义**：只取环境的 `resources[0]`（主目录），不会把同一环境的第二资源误当工作区根；默认环境主目录失效时回退到下一个工作区的主目录，全部失效时 Doctor 仍返回原错误。
+- **损坏记录兜底**：悬空的 `defaultEnvironmentId`、非 `dir` 资源、相对路径、指向普通文件的路径都不会被当作工作区根；无可用主目录时备份回退到 `~/.dsh/backup/`，Doctor 仍返回 `workspace root not found`。
+- **在线一致性**：v3 的 `sessionIds` 仍是数组，归档/置顶集合与 `WorkspaceRegistry` 的 `list()/detachSession()/unarchiveSession()/unpinSession()` 形状未变；删除与清理继续走宿主服务同步内存与磁盘，`unit` 与 `environments` 原样保留。
+- **启动延迟删除与恢复**：v3 下启动队列仍只删 cold 归档目标，备份落在环境主目录的 `backup/`；`apply()` 冷启动接线也会自动执行；`backup.json` 清单、`workspace.json.before` + 日志 + projcache 副本可完整恢复原始归档会话。
+- **验证**：新增 24 项 v3 回归 + 30 项深度回归；14 个测试入口共 **361 项**全部通过，整套测试连续 3 轮 14/14 入口通过；6 组定向故障注入均被测试捕获。对本机真实 v3 数据只读复核：60 个会话（active 6 / archived 10 / subagent 44），Doctor 解析到默认工作区根、健康分 84，`workspace.json` SHA-256 前后一致。
+- **发布与部署**：`package.json` 与 `PLUGIN_BUILD` 均为 **0.1.9**；发布资产 `dsh-session-consistency-0.1.9.tgz`。宿主半有修改，部署后需**完全退出并重新打开 DSH**；客户端半刷新页面取新包。
 
 ## 0.1.8：2026-12-23 全面审计修复
 
@@ -239,7 +251,7 @@ node regression-ui-test.cjs # 2026-12-21 客户端回归 49 项（250 行全选�
 
 - 工作区体检依赖工作区内 `tools/workspace-doctor/lib`，缺失时该标签页降级提示
 - 删除与清理会改动 DSH 数据目录，大规模清理建议先退出其他 DSH 实例
-- 在线同步依赖 DSH 0.3 运行时的 `ctx.get('workspaceRegistry')` / `sessionProjectionCache` 服务形状；服务缺失或形状变化时清理/删除会拒绝并保留备份前的原状。删除/清理中途文件系统失败不会自动回滚，错误会带上备份位置，可按 `backup.json` 手工恢复
+- 在线同步依赖 DSH 0.3/0.4（workspace v3）运行时的 `ctx.get('workspaceRegistry')` / `sessionProjectionCache` 服务形状；服务缺失或形状变化时清理/删除会拒绝并保留备份前的原状。删除/清理中途文件系统失败不会自动回滚，错误会带上备份位置，可按 `backup.json` 手工恢复
 - 宿主会把刚归档/仍在运行的会话保留在 live Session store 中（归档只停工作不卸载）。插件绝不直接删除 live 会话的文件；即时删除返回 409 `LIVE_SESSIONS`，面板可登记「下次启动自动删除」。登记后需**完全退出并重新打开 DSH**；下次启动时插件会先备份再删 cold 的归档目标，若届时仍为 live 或队列文件损坏则保留队列 / 不删。宿主同步阶段若中途失败，已完成的 unarchive/detach 不会自动补偿，可能留下暂未索引的数据文件；备份和 `backup.json` 可用于恢复，建议大清理前退出其他 DSH 实例
 - 只读缓存/索引在屏幕上的刷新仍受宿主内存态约束；极老旧 DSH 若把子代理写成其他字段，插件会保守按孤儿处理（仍先备份），升级到本版前请先确认孤儿不是子代理
 - 浏览器半身为手写工厂（无 tsdown/tsc），未做类型检查

@@ -59,7 +59,7 @@ const PLUGIN_VERSION = (() => {
   catch { return null }
 })()
 // Reported by GET /host so a reload/restart can be checked without deleting data.
-const PLUGIN_BUILD = '0.1.8'
+const PLUGIN_BUILD = '0.1.9'
 // 会话 ID 两种形态：老版 session-<uuid> 与新版裸 <uuid>（2026-10-25 实测 DSH 新建会话无前缀）
 const UUID_STR = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 const SESSION_ID_RE = new RegExp('^(?:session-)?' + UUID_STR + '$', 'i')
@@ -174,6 +174,69 @@ function readIndex(dshDir) {
     }
   }
   return { file, raw, archived, activeMap }
+}
+
+/** Ordered workspace records for directory lookup. v3 keeps display order in
+ *  global.workspaceIds; the default workspace is tried first because backup and
+ *  doctor historically prefer it even when it is not the first display entry. */
+function orderedWorkspaceRecords(raw) {
+  const table = raw?.tables?.workspaces
+  if (!table || typeof table !== 'object' || Array.isArray(table)) return []
+  const out = []
+  const seen = new Set()
+  const add = (id) => {
+    if (typeof id !== 'string' || seen.has(id) || !Object.prototype.hasOwnProperty.call(table, id)) return
+    const ws = table[id]
+    if (!ws || typeof ws !== 'object' || Array.isArray(ws)) return
+    seen.add(id)
+    out.push(ws)
+  }
+  add(raw?.global?.defaultWorkspaceId)
+  if (Array.isArray(raw?.global?.workspaceIds)) {
+    for (const id of raw.global.workspaceIds) add(id)
+  }
+  for (const id of Object.keys(table)) add(id)
+  return out
+}
+
+/** Main directory of a stored workspace. DSH workspace v3 replaced the v2
+ *  record.path with defaultEnvironmentId -> environments[id].resources[0].path.
+ *  Keep the legacy path as a fallback so older fixtures and on-disk v2 units
+ *  remain readable (the host itself rewrites v2 records on startup). */
+function workspaceDirectory(raw, ws) {
+  if (!ws || typeof ws !== 'object') return null
+  const envId = ws.defaultEnvironmentId
+  const environments = raw?.tables?.environments
+  const env = typeof envId === 'string' && environments && typeof environments === 'object'
+    && Object.prototype.hasOwnProperty.call(environments, envId) ? environments[envId] : null
+  const main = Array.isArray(env?.resources) ? env.resources[0] : null
+  if (main && main.kind === 'dir' && typeof main.path === 'string' && main.path.trim() !== '') {
+    return main.path
+  }
+  if (typeof ws.path === 'string' && ws.path.trim() !== '') return ws.path
+  return null
+}
+
+/** Same path qualification as the host's fullyQualifiedWorkspacePath: on
+ *  Windows a drive-qualified path is required, so root-relative `\foo` and
+ *  `/foo` are not accepted even though path.isAbsolute() returns true. */
+function fullyQualifiedWorkspacePath(p) {
+  if (typeof p !== 'string') return false
+  if (process.platform !== 'win32') return path.posix.isAbsolute(p)
+  const root = path.win32.parse(p).root
+  return path.win32.isAbsolute(p) && root !== '\\' && root !== '/'
+}
+
+/** First existing workspace directory, in default/display order. */
+function firstExistingWorkspaceDirectory(raw) {
+  for (const ws of orderedWorkspaceRecords(raw)) {
+    const dir = workspaceDirectory(raw, ws)
+    if (!dir || !fullyQualifiedWorkspacePath(dir)) continue
+    try {
+      if (fs.statSync(dir).isDirectory()) return dir
+    } catch { /* missing or unreadable: try the next workspace */ }
+  }
+  return null
 }
 
 // ---------- deferred permanent deletion (next host start) ----------
@@ -382,15 +445,13 @@ function backupStamp() {
 }
 
 /** Backup root: <workspace>\backup\archived-sessions-<stamp>\ when the index
- *  names a workspace path, else <dsh>\backup\... (same default as the CLI). */
+ *  names a workspace directory (v3 environment resource or legacy path), else
+ *  <dsh>\backup\... (same default as the CLI). */
 function resolveBackupDir(dshDir, indexFile) {
   try {
     const raw = JSON.parse(fs.readFileSync(indexFile, 'utf8'))
-    const defId = raw?.global?.defaultWorkspaceId
-    const candidates = [raw?.tables?.workspaces?.[defId], ...Object.values(raw?.tables?.workspaces ?? {})]
-    for (const ws of candidates) {
-      if (ws?.path && fs.existsSync(ws.path)) return path.join(ws.path, 'backup', `archived-sessions-${backupStamp()}`)
-    }
+    const dir = firstExistingWorkspaceDirectory(raw)
+    if (dir) return path.join(dir, 'backup', `archived-sessions-${backupStamp()}`)
   } catch { /* fall through */ }
   return path.join(dshDir, 'backup', `archived-sessions-${backupStamp()}`)
 }
@@ -719,9 +780,9 @@ async function removeFromHostRegistry(ctx, ids, indexFile) {
     if (isOfflineFixture(ctx)) return { mode: 'offline', removedArchived: 0, removedSessionIds: 0, removedPinned: 0 }
     throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
   }
-  assertHostRegistry(reg)
   // Fail closed before touching anything if the private index has an unknown shape.
   const shapes = headerIndexShapes(reg)
+  assertHostRegistry(reg)
   let removedArchived = 0; let removedSessionIds = 0; let removedPinned = 0
   for (const rawId of ids) {
     const id = String(rawId)
@@ -853,8 +914,8 @@ function assertMutationPreconditions(ctx) {
   if (!reg) {
     throw new Error('running DSH workspaceRegistry service is unavailable: refusing to edit workspace.json behind the host (it would overwrite the change); restart DSH and retry')
   }
-  assertHostRegistry(reg)
   headerIndexShapes(reg)
+  assertHostRegistry(reg)
   const cache = hostService(ctx, 'sessionProjectionCache')
   if (!cache) {
     throw new Error('running DSH sessionProjectionCache service is unavailable: refusing to edit projcache files behind the host')
@@ -1233,16 +1294,12 @@ function runExclusive(task) {
 
 // ---------- doctor (integrated from tools/workspace-doctor) ----------
 
-/** 默认工作区根（defaultWorkspaceId 的 path，失败取第一个存在的） */
+/** 默认工作区根（v3 取 defaultEnvironmentId 对应环境的首个目录，兼容 v2 path；
+ *  默认工作区目录失效时按展示顺序取下一个存在的） */
 function resolveWorkspaceRoot(dshDir) {
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(dshDir, WORKSPACE_JSON), 'utf8'))
-    const defId = raw?.global?.defaultWorkspaceId
-    const wsList = Object.values(raw?.tables?.workspaces ?? {})
-    const candidates = [raw?.tables?.workspaces?.[defId], ...wsList]
-    for (const ws of candidates) {
-      if (ws?.path && fs.existsSync(ws.path)) return ws.path
-    }
+    return firstExistingWorkspaceDirectory(raw)
   } catch { /* fall through */ }
   return null
 }
@@ -1900,4 +1957,6 @@ export const __internals = {
   readJsonBody, scanSessionDirs, scanProjcache, buildReport,
   readPendingDeletes, processPendingDeletes, removePendingDeletes,
   runDoctor, buildSessionHealth, doctorSummary,
+  orderedWorkspaceRecords, workspaceDirectory, firstExistingWorkspaceDirectory,
+  fullyQualifiedWorkspacePath, resolveWorkspaceRoot, resolveBackupDir,
 }
